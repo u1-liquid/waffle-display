@@ -33,7 +33,7 @@ stat -c '%U %a %n' "$HOME/waffle-settings" "$HOME/waffle-settings/config.json"
 所有者が自分で、権限が順に `700`、`600` であることを確認します。コピーを編集して `--config` で渡すと表示名を確認できます。設定例の `show_titles` までは必須です。未知のキーや重複キーは拒否します。末尾の5項目は省略できます。
 
 - `locale` は `en`（既定）または `ja` です。日本語では日付・作業状況・天気が日本語になり、取得できない行も「待機中」と表示します。待機確定を示すのは風景への切り替えです。`brand` は既定で `Waffle Display` です。文字・数字・空白・`.`・`&`・`_`・`-` を使い、空白だけを避けて1〜24文字で指定します。
-- `avatars` は既定で `{}` です。表示対象のプロファイル名とローカル画像名を `{"editor":"leaf.png"}` のように対応付けます。半角英数字で始まる半角英数字・下線・ハイフンの1〜63文字に `.png` を付けます。信頼できる通常ファイルだけを `/opt/waffle/avatars` に置き、所有者とグループは `root:waffle-kiosk`、ディレクトリは `0750`、画像は `0640` にします。リンクは使いません。画像を読めない場合は頭文字が残ります。プレビューでもローカル画像を読み込むので共有しないでください。`file:` の許可だけでは参照ディレクトリを制限できません。
+- `avatars` は既定で `{}` です。表示対象のプロファイル名とローカル画像名を `{"editor":"leaf.png"}` のように対応付けます。半角英数字で始まる半角英数字・下線・ハイフンの1〜63文字に `.png` を付けます。信頼できる通常ファイルだけを `/etc/waffle/avatars` に置き、所有者とグループは `root:waffle-kiosk`、ディレクトリは `0750`、画像は `0640` にします。リンクは使いません。画像を読めない場合は頭文字が残ります。プレビューでもローカル画像を読み込むので共有しないでください。`file:` の許可だけでは参照ディレクトリを制限できません。
 - `display` は未使用のローカルX画面番号（`:0`〜`:999`、余分な先頭ゼロなし、既定 `:90`）です。`outputs` は接続中の全出力名と対応する周波数（1〜1000Hz、小数可）の組で、既定は `{"DP-1":60}` です。空にはできません。出力名は半角英数字で始め、半角英数字・`-`・`_`・`.` で63文字以内にします。
 
 IANA 名は Python の `zoneinfo` と表示ブラウザーの `Intl` が両方とも対応するものを選びます。両者の時間帯データは異なることがあります。実際のブラウザーでプレビューを開き、「Unsupported time zone」と出たらブラウザーを更新するか、その地域に適した共通の時間帯を指定してください。デモは再生成し、導入済みなら設定を再配置して収集と表示を再起動します。UTC や端末の時間帯に自動で切り替えることはありません。
@@ -49,7 +49,11 @@ IANA 名は Python の `zoneinfo` と表示ブラウザーの `Intl` が両方�
 
 収集には Hermes ユーザーの `~/.hermes/gateway_state.json`、所有者専用の `gateway.sock`（プロトコル1の `active-work`）、`default` なら直下、他は `profiles/<名前>` 下の `state.db`、タスク・実行・イベントを記録する Kanban DB が必要です。接続先プロセスを照合し、SQLite は読み取り専用で開き、書き込みを専用の実行時ディレクトリに限定します。Hermes の内部仕様は変わることがあります。欠損、未登録ボード、更新の途切れたリース、ソケット障害では待機を確定しません。スナップショットは最長5秒で失効します。メッセージやタスク本文は表示しません。画面はローカルファイルを使い、公開ポートは不要です。
 
-### インストール
+### 初回インストール
+
+GitとGNU Makeを用意します。各サービスは `/opt/waffle/src` から直接実行します。ホームや作業ディレクトリへのリンクではなく、公開の `main` をHTTPSでクローンしてください。所有者はrootとし、`.git` を含めてrootだけが書き込めるようにします。各サービスにはディレクトリの通過と実行ファイル・テンプレートの読み取りが必要です。`sudo make install` は取得したコードをrootで実行し、systemdとPAMの定義を置き換えます。配布元と変更内容を確認し、信頼できる場合だけ実行してください。自動更新は設定せず、非公開ファイルや端末固有の変更をクローンに入れません。
+
+導入・更新前に `/opt`、`/opt/waffle`、その下の `src/` と `deploy/`、`Makefile` を含む導入・実行用ファイルを確認します。すべてroot所有とし、シンボリックリンク、グループとその他のユーザーによる書き込み、拡張アクセスACLは認めません。ACLは `getfacl` で確認できます。グループとその他の両方に、ディレクトリは読み取りと通過、ファイルは読み取りの権限が必要です（通常は順に `0755`、`0644`）。その他に許可しても、該当するグループや名前付きACLで拒否されることがあります。条件を満たさない場合は中止し、`/etc/waffle` の非公開ファイルの権限は緩めないでください。
 
 新規導入の例です。既存ファイルをバックアップし、tty1 と getty の元の状態を記録します。下記のアカウントや配置先が既に使われていたら中止してください。復旧できるよう別の SSH 接続かコンソールを確保し、使用中の端末やディスプレイマネージャーの画面は奪わないでください。
 
@@ -65,7 +69,9 @@ sudo groupadd --system waffle-config
 sudo usermod -aG waffle-config hermes
 sudo usermod -aG waffle-config waffle-kiosk
 sudo usermod -aG waffle-config waffle-weather
-sudo install -d -m 0755 /opt/waffle
+sudo git clone https://github.com/u1-liquid/waffle-display.git /opt/waffle
+cd /opt/waffle
+sudo git status --short --branch
 sudo install -d -o root -g waffle-config -m 0750 /etc/waffle
 sudo getfacl -p /etc/waffle
 ```
@@ -73,7 +79,6 @@ sudo getfacl -p /etc/waffle
 `acl` パッケージの `getfacl` を使用します。ディレクトリに名前付き ACL やデフォルト ACL があれば、設定をコピーする前に中止します。なければ次に進みます。
 
 ```sh
-sudo install -m 0644 src/dashboard.py src/display.html src/display.css src/landscape.html src/status.py src/weather.py src/kiosk.py /opt/waffle/
 sudo install -o root -g waffle-config -m 0640 "$HOME/waffle-settings/config.json" /etc/waffle/config.json
 sudo stat -c '%U:%G %a %n' /etc/waffle /etc/waffle/config.json
 sudo getfacl -p /etc/waffle/config.json
@@ -83,12 +88,12 @@ sudo -u waffle-kiosk test -r /etc/waffle/config.json
 sudo -u waffle-weather test -r /etc/waffle/config.json
 ```
 
-所有者とグループが `root:waffle-config`、権限が順に `750`、`640`、メンバーは上記3ユーザーだけで、ACL で他に権限が付与されていないことを確認します。編集後も再確認してください。ユニットを配置し、今回マスクを追加できたか記録します。
+所有者とグループが `root:waffle-config`、権限が順に `750`、`640`、メンバーは上記3ユーザーだけで、ACLで他に権限が付与されていないことを確認します。編集後も再確認してください。画像を使う場合は `sudo install -d -o root -g waffle-kiosk -m 0750 /etc/waffle/avatars` でディレクトリを作り、各画像を `sudo install -o root -g waffle-kiosk -m 0640 "$HOME/waffle-settings/leaf.png" /etc/waffle/avatars/` のように配置します。ACLとグループを確認し、root以外では表示ユーザーだけが読めるようにします。
+
+まずインストールを実行します。成功した場合だけ専用端末に切り替え、今回マスクを追加できたか記録します。
 
 ```sh
-sudo install -m 0644 deploy/waffle-display.pam /etc/pam.d/waffle-display
-sudo install -m 0644 deploy/waffle-collector@.service deploy/waffle-display.service deploy/waffle-weather.service deploy/waffle-weather.timer /etc/systemd/system/
-sudo systemctl daemon-reload
+sudo make install
 sudo systemctl mask --now getty@tty1.service
 sudo chvt 1
 sudo systemctl enable --now waffle-collector@hermes.service waffle-display.service
@@ -106,13 +111,27 @@ sudo -u waffle-weather test ! -r /run/waffle-feed/status.json
 
 `systemctl status waffle-collector@hermes waffle-display` と `systemctl list-timers waffle-weather.timer`、作業・待機・復帰の表示を確認します。取得できない場合はプロファイルとボード、DB 権限、ゲートウェイの更新、Landlock、回線名を確認します。画面が出ない場合は VT、logind、Xorg のパスと出力モードを確認します。設定変更後は収集と表示の両サービスを再起動し、天気が必要な場合のみ `sudo systemctl start waffle-weather.service` を実行します。
 
-### 旧収集サービスからの移行
+### ファイルをコピーして導入した環境からの移行
 
-別のログイン経路を確保し、本体・設定・画像・PAM・ユニット・ドロップインを所有者と権限ごとバックアップします。有効化と稼働の状態を個別に記録します。端末固有の定数は上記の設定に移します。タイマー、天気、表示を停止してから `waffle-collector.service` を無効化・停止し、旧ユニットと不要になった上書き設定を検索パス外へ退避します。用途不明の上書きがあれば中止します。アカウントやgettyは変更しません。
+1. 別のログイン経路を確保し、本体・設定・画像・PAM・ユニット・ドロップインを所有者と権限ごとGitの外にバックアップします。収集インスタンスの正確な名前と、各ユニットの自動起動と稼働の状態を別々に記録します。用途不明の上書きや複数の収集プロセスがあれば中止します。選択した画面番号と出力が既存設定に反映されていることを確認します。アカウントは作り直さず、`/etc/waffle/config.json` とgettyは変更しません。
+2. タイマーから順に稼働中のものだけを停止します。旧 `waffle-collector.service` を使っている場合は自動起動が有効なら解除し、旧ユニットを検索パス外に退避します。同じユーザーの収集インスタンス1つに移行してください。旧 `/opt/waffle` を保護された場所へ退避し、空いたパスに上記のとおりクローンします。退避した信頼できるPNGを上記の権限で `/etc/waffle/avatars/` に移します。同名ファイルがあれば上書きせず内容を確認してください。
+3. `cd /opt/waffle` で移動し、`sudo make install` を実行します。実際の収集インスタンス・表示・天気・タイマーを `systemctl cat` で確認し、実行先が `/opt/waffle/src/` 配下で、表示に `Type=simple` と `PAMName=waffle-display` があることを確認します。自動起動の設定を戻し、元々稼働していたものだけを収集から順に起動します。天気のスケジュールを戻す前に稼働データの権限を再確認し、画面と画像を確認します。失敗時は新サービスを停止し、新たに設定した自動起動を解除します。クローンを退避し、旧ディレクトリと定義を復元して `sudo systemctl daemon-reload` を実行し、記録した状態に戻します。
 
-上記の本体7ファイル・設定・PAM・ユニットを入れ替え、`systemctl daemon-reload` 後に `systemctl cat` で新しい収集インスタンス・表示・天気・タイマーを確認します。表示には `Type=simple` と `PAMName=waffle-display` が必要です。元の有効化状態に合わせて新しい収集と表示を起動し、稼働データの権限を再確認してから、使用していた場合のみ天気を戻します。失敗時は新サービスを停止し、新インスタンスを無効化してテンプレートを撤去し、バックアップを復元して再読み込み後に旧状態へ戻します。
+### 手動更新とロールバック
 
-### 元に戻す
+更新前に `sudo git -C /opt/waffle rev-parse HEAD` の結果と各ユニットの状態を記録し、移行時と同様にバックアップします。`main` にローカル変更がなく、取得先が信頼できることを確認します。インストール前でもpullすると実行ファイルが変わります。エラーや想定外の変更があればそこで中止してください。
+
+```sh
+cd /opt/waffle
+sudo git pull --ff-only
+sudo make install
+```
+
+インストーラーは本体と設定を検証し、ユニットとPAMを配置してsystemdを再読み込みします。再起動するのは稼働中の収集インスタンス・表示・天気タイマーだけです。自動起動は変更せず、天気取得を直接実行しません。稼働中のタイマーは再起動直後に発火することがあります。上記の手順で稼働状態、タイマー、稼働データの権限、画面を確認し、更新前の記録と照合します。
+
+失敗しても自動では元に戻りません。変更範囲を確認し、ローカル変更がなければ `sudo git switch --detach <更新前のコミットID>` で記録した版に戻し、その版の `sudo make install` を実行します。以前稼働していたのに停止したものを起動し、再確認します。旧版にインストーラーがなければ移行時のバックアップを復元してください。次回更新前に修正済みの `main` を確認し、`sudo git switch main` で戻ります。
+
+### 初回インストールを取り消す
 
 別のセッションから表示を停止してから、元の端末設定に戻します。天気を導入していない場合は該当する操作を省きます。
 
@@ -132,9 +151,11 @@ getty は現在の稼働状況だけで判断せず、導入前の記録に従�
 | マスクなし・稼働中 | 追加した場合は `sudo systemctl unmask getty@tty1.service` | マスクがなく、停止中なら `sudo systemctl start getty@tty1.service` |
 | 既存マスクあり（永続・一時） | 変更なし。導入対象外 | 変更なし |
 
-再度 `systemctl show` で導入前の記録と照合し、バックアップを復元します。今回追加した `/opt/waffle` 内の7ファイルと画像、`/etc/waffle/config.json` と空になった親ディレクトリ、`waffle-kiosk` と `waffle-weather` ユーザー、使われていない同名グループ、`waffle-read` と `waffle-config` のみ削除します。天気のキャッシュは再起動まで残ることがあります。既存の Hermes ユーザーとデータは削除しません。
+再度 `systemctl show` で導入前の記録と照合し、バックアップを復元します。今回追加した `/opt/waffle` のクローン、`/etc/waffle` 内の画像と設定、空になった親ディレクトリ、`waffle-kiosk` と `waffle-weather` ユーザー、使われていない同名グループ、`waffle-read` と `waffle-config` のみ削除します。天気のキャッシュは再起動まで残ることがあります。既存の Hermes ユーザーとデータは削除しません。
 
 ## ローカルテスト
+
+インストーラーのテストには `setfacl`（`acl` パッケージ）と、POSIX ACLに対応した一時ファイルシステムが必要です。
 
 ```sh
 python3 -B -m unittest -v tests.test_demo tests.test_status tests.test_feeds

@@ -45,7 +45,9 @@ class Browser(unittest.TestCase):
                 html = html.replace('/*SETTINGS*/', json.dumps(data).replace('<', r'\u003c'))
             else:
                 html = dashboard.page(self.cfg, mode)
-            html = html.replace('file:///opt/waffle/avatars/', images.as_uri()+'/')
+                self.assertEqual(html.count('file:///etc/waffle/avatars/'), 1)
+            html = html.replace('file:///etc/waffle/avatars/', images.as_uri()+'/')
+            self.assertNotIn('file:///etc/', html)
             self.assertNotIn('file:///opt/', html)
             if unsupported:
                 # Exercise a missing browser zone even once newer browsers support it.

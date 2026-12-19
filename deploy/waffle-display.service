@@ -20,7 +20,7 @@ Environment=XDG_SESSION_TYPE=x11 XDG_SEAT=seat0 XDG_VTNR=1 LANG=C.UTF-8
 RuntimeDirectory=waffle-kiosk
 RuntimeDirectoryMode=0700
 WorkingDirectory=/run/waffle-kiosk
-ExecStart=/usr/bin/python3 -EsB /opt/waffle/kiosk.py
+ExecStart=/usr/bin/python3 -EsB /opt/waffle/src/kiosk.py
 UMask=0077
 PrivateNetwork=yes
 PrivateTmp=yes

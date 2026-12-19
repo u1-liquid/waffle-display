@@ -58,7 +58,7 @@ const rows=names.map((name,i)=>{
     const avatar=new Image();
     avatar.alt='';
     avatar.onload=()=>row.children[0].replaceChildren(avatar);
-    avatar.src='file:///opt/waffle/avatars/'+encodeURIComponent(cfg.avatars[i]);
+    avatar.src='file:///etc/waffle/avatars/'+encodeURIComponent(cfg.avatars[i]);
   }
   $('roster').append(row);return row;
 });

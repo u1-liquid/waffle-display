@@ -33,7 +33,7 @@ stat -c '%U %a %n' "$HOME/waffle-settings" "$HOME/waffle-settings/config.json"
 Verify your ownership and modes `700` and `600`. Edit the copy and pass its path with `--config` to preview the labels. Fields through `show_titles` in the example are required. Duplicate and unknown keys are rejected. The last five settings are optional:
 
 - `locale`: `en` (default) or `ja` for Japanese dates, activity and weather. A Japanese row can say 待機中 when data is unavailable; only the landscape indicates confirmed idle. `brand` defaults to `Waffle Display` (1–24 characters: letters, digits, spaces, `.`, `&`, `_`, `-`; not blank).
-- `avatars`: `{}` by default. Map visible profile IDs to local PNG names, e.g. `{"editor":"leaf.png"}`. Use 1–63 ASCII letters, digits, `_` or `-`, starting with a letter or digit, then `.png`. Install trusted regular files under `/opt/waffle/avatars` (root-owned directory `0750` and files `0640`, group `waffle-kiosk`, no symlinks). Missing or unreadable images leave initials. A preview with these names can load the corresponding local files; keep them private. The `file:` image policy is not a directory access control.
+- `avatars`: `{}` by default. Map visible profile IDs to local PNG names, e.g. `{"editor":"leaf.png"}`. Use 1–63 ASCII letters, digits, `_` or `-`, starting with a letter or digit, then `.png`. Install trusted regular files under `/etc/waffle/avatars` (root-owned directory `0750` and files `0640`, group `waffle-kiosk`, no symlinks). Missing or unreadable images leave initials. A preview with these names can load the corresponding local files; keep them private. The `file:` image policy is not a directory access control.
 - `display`: an unused local X display `:0`–`:999` without extra leading zeroes (default `:90`). `outputs`: a nonempty map of all connected XRandR names to supported refresh rates in Hz (1–1000, decimals allowed; default `{"DP-1":60}`). Names start with an ASCII letter or digit and may also contain `-`, `_`, `.` (63 characters maximum).
 
 Choose an IANA zone supported by **both** Python `zoneinfo` and the display browser's `Intl`. Their timezone data can differ. Open the preview in the target browser: if it says “Unsupported time zone”, update the browser or choose a shared zone appropriate for the location. Regenerate the preview or reinstall the corrected configuration and restart the collector and display. The clock does not fall back to UTC or the host zone.
@@ -49,7 +49,11 @@ This is an example for a dedicated seat, not a desktop overlay. Use x86-64 Linux
 
 The collector expects the Hermes user's `~/.hermes/gateway_state.json`, owner-only `gateway.sock` with protocol 1 `active-work`, `state.db` in the root for `default` and `profiles/<name>` for other profiles, and Kanban databases with tasks, runs and events. It checks the local peer, reads SQLite in read-only mode and limits writes to its runtime directory. Internal Hermes schemas can change. Missing data, unexpected boards, stale leases or unavailable socket access prevent confirmed idle. A snapshot expires within five seconds. No messages or task descriptions are displayed. The kiosk reads local files only; neither it nor the collector needs a public listener.
 
-### Install
+### First installation
+
+Install Git and GNU Make. The services run directly from `/opt/waffle/src`. Use a root-owned HTTPS clone of public `main`, not a link into a home or workspace. Only root may write the checkout, including `.git`; service accounts need to traverse directories and read the runtime files. Review the upstream and revision before trusting them: `sudo make install` executes repository code as root and replaces systemd and PAM definitions. Do not automate pulls or store private files or local patches in the clone.
+
+Before installation or update, check `/opt`, `/opt/waffle`, `src/` and `deploy/` and the files used for installation and runtime, including `Makefile`. They must be root-owned, not symlinks, with no group or other writes and no extended access ACLs (check with `getfacl`). Both group and other need read and traverse permissions on directories and read permission on files (typically `0755` and `0644`). A matching group or named ACL can deny access even if other allows it. Stop on conflicts; do not loosen private permissions under `/etc/waffle`.
 
 Use a fresh installation. Back up existing files and record the current tty1/getty state first. Stop if these account names or destinations are already in use. Keep a separate working SSH or console session for rollback. Do not take over an occupied tty or a display manager's seat.
 
@@ -65,7 +69,9 @@ sudo groupadd --system waffle-config
 sudo usermod -aG waffle-config hermes
 sudo usermod -aG waffle-config waffle-kiosk
 sudo usermod -aG waffle-config waffle-weather
-sudo install -d -m 0755 /opt/waffle
+sudo git clone https://github.com/u1-liquid/waffle-display.git /opt/waffle
+cd /opt/waffle
+sudo git status --short --branch
 sudo install -d -o root -g waffle-config -m 0750 /etc/waffle
 sudo getfacl -p /etc/waffle
 ```
@@ -73,7 +79,6 @@ sudo getfacl -p /etc/waffle
 Use `getfacl` from the `acl` package. Stop before copying the configuration if the directory has named or default ACL entries. Otherwise continue:
 
 ```sh
-sudo install -m 0644 src/dashboard.py src/display.html src/display.css src/landscape.html src/status.py src/weather.py src/kiosk.py /opt/waffle/
 sudo install -o root -g waffle-config -m 0640 "$HOME/waffle-settings/config.json" /etc/waffle/config.json
 sudo stat -c '%U:%G %a %n' /etc/waffle /etc/waffle/config.json
 sudo getfacl -p /etc/waffle/config.json
@@ -83,12 +88,12 @@ sudo -u waffle-kiosk test -r /etc/waffle/config.json
 sudo -u waffle-weather test -r /etc/waffle/config.json
 ```
 
-Verify `root:waffle-config` with modes `750` and `640`, only the three members above, and no extra ACL grants. Recheck after edits. Install the units and record whether this installation successfully added the mask:
+Verify `root:waffle-config` with modes `750` and `640`, only the three members above, and no extra ACL grants. Recheck after edits. For optional portraits create `sudo install -d -o root -g waffle-kiosk -m 0750 /etc/waffle/avatars` and use `sudo install -o root -g waffle-kiosk -m 0640 "$HOME/waffle-settings/leaf.png" /etc/waffle/avatars/` for each selected file. Check ACLs and group membership: only the kiosk should have non-root access.
+
+Run the installer first. Only after it succeeds, take over the dedicated console and record whether this installation successfully added the mask:
 
 ```sh
-sudo install -m 0644 deploy/waffle-display.pam /etc/pam.d/waffle-display
-sudo install -m 0644 deploy/waffle-collector@.service deploy/waffle-display.service deploy/waffle-weather.service deploy/waffle-weather.timer /etc/systemd/system/
-sudo systemctl daemon-reload
+sudo make install
 sudo systemctl mask --now getty@tty1.service
 sudo chvt 1
 sudo systemctl enable --now waffle-collector@hermes.service waffle-display.service
@@ -106,11 +111,27 @@ Optional weather: `sudo systemctl enable --now waffle-weather.timer`. The first 
 
 Check `systemctl status waffle-collector@hermes waffle-display` and `systemctl list-timers waffle-weather.timer`. Verify the rows, then idle and resume. If unavailable, check profile/board coverage, database permissions, gateway freshness, Landlock and device names. If the display fails, check the active VT, logind session, Xorg paths and exact output modes. After changing configuration restart both services and run `sudo systemctl start waffle-weather.service` only if weather is desired.
 
-### Upgrade from a single collector service
+### Migrate a copied installation
 
-Keep an alternate login. Back up the runtime, config, assets, PAM file, units and drop-ins, recording ownership, modes, enabled and active states. Transfer any local display constants to the optional settings above. Stop the timer, weather service and display before disabling and stopping `waffle-collector.service`. Archive that old unit and any superseded overrides outside the unit search path. Stop on unexplained overrides. Do not recreate users or change getty. Replace all seven runtime files, config, PAM and units as above; reload systemd and inspect `systemctl cat` for the new instance, display, weather and timer. Verify `Type=simple` and `PAMName=waffle-display` on the display. Start the instance and display, restoring previous enablement; repeat the feed checks before restoring optional weather. On failure stop the new services, disable the instance, remove the new template, restore the backup, reload and restore the old states.
+1. Keep an alternate login. Back up the old directory, private inputs, PAM, units and drop-ins outside Git, preserving permissions. Record the exact collector instance and each unit's enabled and active states separately. Stop on unexplained overrides or multiple collectors. Check that the existing config represents the selected display and outputs. Do not recreate accounts, replace `/etc/waffle/config.json` or change getty.
+2. Stop only running components, timer first. If migrating `waffle-collector.service`, disable the old unit if enabled and archive it outside the unit search path. Map it to one instance for the same account. Move the old `/opt/waffle` aside to a protected backup. Clone into the vacant path as above. Transfer trusted PNGs from the backup to `/etc/waffle/avatars/` with the permissions above; never overwrite an existing portrait without resolving the conflict.
+3. Run `cd /opt/waffle` and `sudo make install`. Inspect `systemctl cat` for the actual instance, display, weather and timer. Check `/opt/waffle/src/` entry points, display `Type=simple` and `PAMName=waffle-display`. Restore recorded enablement separately from activity. Start only previously running components, collector first; repeat the feed checks before restoring the weather schedule. Check the screen and portraits. On failure stop the new components, undo new enablement, set the clone aside, restore the old directory and definitions, run `sudo systemctl daemon-reload` and restore the recorded states.
 
-### Roll back
+### Manual update and rollback
+
+Before updating, record `sudo git -C /opt/waffle rev-parse HEAD` and unit states. Keep backups as for migration. Check for a clean `main` and trusted origin. Stop on errors or unexpected changes; a pull changes the runtime files even before install.
+
+```sh
+cd /opt/waffle
+sudo git pull --ff-only
+sudo make install
+```
+
+The installer validates the checkout and settings, installs the units and PAM file, reloads systemd and refreshes only the active collector instance, display and weather timer. It never enables units or starts a separate weather request. An active timer can trigger immediately. Check status, timer, feed access and screen as above against the recorded states.
+
+Installation is not transactional. If an update fails, check what changed. From a clean checkout run `sudo git switch --detach <previous-commit>` with the recorded ID, then `sudo make install` from that revision. Restore any previously active units that failed and recheck. If that revision lacks the installer, restore the migration backup instead. Return to a reviewed, corrected `main` with `sudo git switch main` before the next update.
+
+### Undo a fresh installation
 
 From the alternate session, stop the display before restoring the previous tty owner. Skip weather commands if not installed.
 
@@ -130,9 +151,11 @@ Use the recorded getty state, not the current activity alone:
 | Unmasked, running | `sudo systemctl unmask getty@tty1.service` if added | Once unmasked, `sudo systemctl start getty@tty1.service` if stopped |
 | Already masked (persistent or runtime) | No change; setup excluded | No change |
 
-Repeat the `systemctl show` check and compare with the recorded state. Restore backups. Remove only files and accounts created for this installation: the seven installed files and any new avatar files in `/opt/waffle`, `/etc/waffle/config.json` and its empty directory, the `waffle-kiosk` and `waffle-weather` users and their unused groups, `waffle-read` and `waffle-config`. The weather runtime cache may persist until reboot. Leave the Hermes account and its data intact.
+Repeat the `systemctl show` check and compare with the recorded state. Restore backups. Remove only files and accounts created for this installation: the clone in `/opt/waffle`, new portraits and settings in `/etc/waffle` and their empty directories, the `waffle-kiosk` and `waffle-weather` users and their unused groups, `waffle-read` and `waffle-config`. The weather runtime cache may persist until reboot. Leave the Hermes account and its data intact.
 
 ## Test locally
+
+The installer tests require `setfacl` (package `acl`) and a temporary filesystem with POSIX ACL support.
 
 ```sh
 python3 -B -m unittest -v tests.test_demo tests.test_status tests.test_feeds
