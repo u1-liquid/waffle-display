@@ -34,11 +34,34 @@ class Demo(unittest.TestCase):
             self.assertIn('Pacific/Auckland', page)
             self.assertNotIn('latitude', page)
 
+    def test_legacy_settings(self):
+        for key in ('locale', 'brand', 'avatars', 'display', 'outputs'):
+            self.settings.pop(key, None)
+        cfg = self.load()
+        self.assertIn('<html lang="en">', dashboard.page(cfg, 'idle'))
+        self.assertEqual((cfg['display'], cfg['outputs'], cfg['avatars']), (':90', {'DP-1': 60}, {}))
+
+    def test_japanese_page(self):
+        cfg = self.load(locale='ja', brand='Studio Inc.', avatars={'default': 'leaf.png'},
+                        agents={'default': 'Leaf'}, display=':23', outputs={'DP-2': 75})
+        page = dashboard.page(cfg, 'busy')
+        self.assertIn('<html lang="ja">', page)
+        self.assertIn('Studio Inc.', page)
+        self.assertIn('leaf.png', page)
+        self.assertNotIn('DP-2', page)
+
     def test_invalid(self):
         for key, value in [('latitude', True), ('longitude', 181), ('latitude', float('nan')),
                            ('timezone', 'Unknown/Zone'), ('agents', {}), ('agents', {'..': 'Leaf'}),
                            ('host', '</script>'), ('show_titles', 'yes'), ('extra', 1),
-                           ('interfaces', ['../dev']), ('boards', ['a', 'a'])]:
+                           ('interfaces', ['../dev']), ('boards', ['a', 'a']),
+                           ('locale', 'de'), ('brand', '</script>'), ('brand', '  '),
+                           ('avatars', []), ('avatars', {'unknown': 'leaf.png'}),
+                           ('avatars', {'default': '../leaf.png'}), ('avatars', {'default': 'a.svg'}),
+                           ('avatars', {'default': 'https://example.org/a.png'}),
+                           ('display', 'host:1'), ('display', ':01'), ('display', 1),
+                           ('outputs', {}), ('outputs', {'--help': 60}), ('outputs', {'DP-1': True}),
+                           ('outputs', {'DP-1': 0}), ('outputs', {'DP-1': float('inf')})]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.load(**{key: value})
         self.path.write_text('{"host":"x",' + json.dumps(self.settings)[1:])

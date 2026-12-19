@@ -1,12 +1,12 @@
 [Unit]
 Description=Waffle local console display
-Wants=waffle-collector.service
-After=waffle-collector.service systemd-user-sessions.service plymouth-quit-wait.service
+After=systemd-user-sessions.service plymouth-quit-wait.service
 StartLimitIntervalSec=120
 StartLimitBurst=4
 
 [Service]
-Type=exec
+Type=simple
+InaccessiblePaths=-/workspace -/media -/mnt -/srv
 User=waffle-kiosk
 Group=waffle-kiosk
 SupplementaryGroups=waffle-read waffle-weather

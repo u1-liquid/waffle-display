@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+InaccessiblePaths=-/workspace -/media -/mnt -/srv
 Type=oneshot
 User=waffle-weather
 Group=waffle-weather

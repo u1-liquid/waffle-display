@@ -1,9 +1,9 @@
 [Unit]
-Description=Refresh Waffle weather at startup and every 15 minutes
+Description=Refresh Waffle weather at boot and on JST quarter hours
 
 [Timer]
-OnActiveSec=1s
-OnUnitActiveSec=15min
+OnBootSec=1s
+OnCalendar=*-*-* *:00,15,30,45:00 Asia/Tokyo
 AccuracySec=1s
 Unit=waffle-weather.service
 

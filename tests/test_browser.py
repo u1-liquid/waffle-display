@@ -1,4 +1,7 @@
 """Run against a fresh Chrome profile and synthetic pages only."""
+import argparse
+import base64
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,40 +14,76 @@ import status
 
 
 class Browser(unittest.TestCase):
+    headless = '--headless'
+
     def setUp(self):
         self.cfg = dashboard.load(dashboard.EXAMPLE)
 
-    def render(self, mode, check='', *, unsupported=False, view=None):
+    def render(self, mode, check='', *, unsupported=False, view=None, code=61,
+               reduced=False, capture=None, reference=None, missing=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).absolute()
             page = root / 'screen.html'
+            images = root/'avatars'
+            images.mkdir()
+            pixel = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+            for filename in self.cfg['avatars'].values():
+                if filename != missing:
+                    (images/filename).write_bytes(pixel)
             if mode is None:
                 if view is None:
                     view = dashboard.demo(self.cfg, 'idle')
                 dashboard.publish(root/'state', self.cfg, view)
-                dashboard.publish(root/'weather', self.cfg, [view['at'], 12, 89, 61, 15, 10, 80])
+                dashboard.publish(root/'weather', self.cfg, [view['at'], 12, 89, code, 15, 10, 80])
                 kiosk.bridge(self.cfg, root/'state', root/'weather', root/'feeds.css')
                 check = f"Date.now=()=>{view['at']}000;"
-            html = dashboard.page(self.cfg, mode)
+            if reference:
+                html = reference.read_text(encoding='utf-8')
+                self.assertEqual(html.count('/*SETTINGS*/'), 1)
+                data = {k: self.cfg[k] for k in ('host', 'location', 'timezone', 'show_titles')}
+                data.update(names=list(self.cfg['agents'].values()), demo=None)
+                html = html.replace('/*SETTINGS*/', json.dumps(data).replace('<', r'\u003c'))
+            else:
+                html = dashboard.page(self.cfg, mode)
+            html = html.replace('file:///opt/waffle/avatars/', images.as_uri()+'/')
+            self.assertNotIn('file:///opt/', html)
             if unsupported:
                 # Exercise a missing browser zone even once newer browsers support it.
                 html = html.replace(self.cfg['timezone'], 'Test/Unsupported')
             page.write_text(html.replace('</script>', check+'\n</script>'))
             profile = root/'profile'
             profile.mkdir(mode=0o700)
-            result = subprocess.run([os.environ.get('CHROME', 'google-chrome'), '--headless',
+            result = subprocess.run([os.environ.get('CHROME', 'google-chrome'), self.headless,
                 '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
                 '--disable-extensions', '--disable-sync', '--disable-component-update',
                 '--host-resolver-rules=MAP * ~NOTFOUND', '--user-data-dir='+str(root/'profile'),
-                '--window-size=1920,1080', '--dump-dom', page.as_uri()],
+                '--window-size=1920,1080',
+                *(['--force-prefers-reduced-motion'] if reduced else []),
+                '--screenshot='+str(capture) if capture else '--dump-dom', page.as_uri()],
                 env=dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root/'config'), XDG_CACHE_HOME=str(root/'cache')),
                 capture_output=True, text=True, timeout=25)
             self.assertEqual(result.returncode, 0, result.stderr[-700:])
             self.assertTrue((profile/'Default').is_dir(), result.stderr[-700:])
+            if capture:
+                self.assertTrue(capture.is_file(), result.stderr[-700:])
+                return
             dom = result.stdout.split('<script>')[0].partition('<body')[2]
+            start, _, rest = dom.partition('<svg id="sky"')
+            dom = start + rest.partition('</svg>')[2]
             if not unsupported:
                 self.assertIn('data-scene=', dom, dom[-400:] or result.stderr[-1200:])
             return dom
+
+    def test_japanese(self):
+        self.cfg.update(locale='ja', brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
+                        avatars={'default': 'leaf.png', 'art': 'missing.png'})
+        dom = self.render('busy', missing='missing.png')
+        for label in ['>ターン予約中<', '>タスクを実行中<', '>Studio Inc.<', '17:42:00 JST',
+                      '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
+            self.assertIn(label, dom)
+        dom = self.render(None)
+        for label in ['>雨<', '5 月 12 日　火曜日　 /　 JST', '17:42 JST 更新', '今日の最大降水確率']:
+            self.assertIn(label, dom)
 
     def test_unsupported_zone(self):
         for mode in ('idle', None):
@@ -63,7 +102,7 @@ class Browser(unittest.TestCase):
           snapshot.at=before;snapshot.until=before+5;
           receiveWeather([before,12,70,2,14,7,20],before);render(before);
           document.body.dataset.before=$('date').textContent+' '+$('clock').textContent;
-          document.body.dataset.forecast=$('temp').textContent;
+          document.body.dataset.forecast=$('temp').parentNode.textContent;
           render(before+1);
         ''')
         self.assertRegex(dom, 'data-before="Tuesday,? 12 May 2026　 /　 Pacific/Auckland 23:59"')
@@ -75,7 +114,7 @@ class Browser(unittest.TestCase):
 
     def test_local_stylesheet(self):
         dom = self.render(None)
-        for text in ['data-mode="C"', 'data-sky="rain"', '>12°C<', '>17:42<']:
+        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>Rain<']:
             self.assertIn(text, dom)
 
     def test_busy(self):
@@ -119,6 +158,19 @@ class Browser(unittest.TestCase):
         for text in ['data-rain="3"', 'data-snow="3"', 'data-last="Last known', '>Forecast unavailable<']:
             self.assertIn(text, dom)
 
+    def test_japanese_reduced_motion(self):
+        self.cfg['locale'] = 'ja'
+        dom = self.render('idle', '''
+          const at=snapshot.at;
+          for(const [code,kind] of [[2,'clouds'],[61,'rain'],[71,'snow']]){
+            receiveWeather([at,2,90,code,4,0,70],at);render(at);
+            document.body.dataset[kind]=$(kind).getAnimations({subtree:true}).length;
+          }
+          receiveWeather(null,at);render(at);
+        ''', reduced=True)
+        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>雪<', '前回の情報']:
+            self.assertIn(label, dom)
+
     def test_phases_and_busy_return(self):
         dom = self.render('idle', '''
           const at=snapshot.at;
@@ -138,5 +190,34 @@ class Browser(unittest.TestCase):
     def test_idle(self):
         dom = self.render('idle')
         for text in ['data-mode="C"', 'data-scene="dusk"', '>東京<', '>17:42<', 'data-sky="part"',
-                     '12 May 2026　 /　 Asia/Tokyo', '17:40 Asia/Tokyo', '>18.5°C<']:
+                     '12 May 2026　 /　 Asia/Tokyo', '17:40 Asia/Tokyo', '>18.5</span><sup>°C<']:
             self.assertIn(text, dom)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Capture synthetic demos or compare a trusted compatible HTML template.')
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--config', type=Path, default=dashboard.EXAMPLE)
+    parser.add_argument('--reference', type=Path)
+    parser.add_argument('--legacy-headless', action='store_true', help='use the original headless viewport on Chrome before 132')
+    args = parser.parse_args()
+    browser = Browser()
+    if args.legacy_headless:
+        browser.headless = '--headless=old'
+    browser.cfg = dashboard.load(args.config)
+    output = args.output.resolve()
+    output.mkdir(mode=0o700)
+    if not args.reference:
+        for mode in ('busy', 'idle'):
+            browser.render(mode, capture=output/f'{mode}.png', reduced=True)
+    else:
+        mismatches = []
+        for label, code in [('busy', 2), ('fair', 2), ('rain', 61), ('snow', 71)]:
+            view = dashboard.demo(browser.cfg, 'busy' if label == 'busy' else 'idle')
+            actual, expected = output/f'{label}.png', output/f'reference-{label}.png'
+            browser.render(None, view=view, code=code, reduced=True, capture=actual)
+            browser.render(None, view=view, code=code, reduced=True, capture=expected, reference=args.reference)
+            if actual.read_bytes() != expected.read_bytes():
+                mismatches.append(label)
+        if mismatches:
+            raise SystemExit('Different captures: '+', '.join(mismatches))

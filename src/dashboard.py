@@ -42,8 +42,23 @@ def load(path):
     cfg = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
     keys = {'host', 'location', 'latitude', 'longitude', 'timezone', 'agents',
             'other_profiles', 'boards', 'interfaces', 'show_titles'}
-    if not isinstance(cfg, dict) or cfg.keys() != keys or type(cfg['show_titles']) is not bool:
+    defaults: dict = dict(locale='en', brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60})
+    if (not isinstance(cfg, dict) or cfg.keys() - defaults.keys() != keys
+            or type(cfg['show_titles']) is not bool):
         raise ValueError('settings')
+    cfg = defaults | cfg
+    if cfg['locale'] not in ('en', 'ja'):
+        raise ValueError('locale')
+    if (not isinstance(cfg['brand'], str) or not cfg['brand'].strip()
+            or not re.fullmatch(r'[\w .&-]{1,24}', cfg['brand'])):
+        raise ValueError('brand')
+    if not isinstance(cfg['display'], str) or not re.fullmatch(r':(?:0|[1-9][0-9]{0,2})', cfg['display']):
+        raise ValueError('display')
+    outputs = cfg['outputs']
+    if not isinstance(outputs, dict) or not outputs or any(
+            not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}', name)
+            or type(rate) not in (int, float) or not 1 <= rate <= 1000 for name, rate in outputs.items()):
+        raise ValueError('outputs')
     for key, limit in [('latitude', 90), ('longitude', 180)]:
         if type(cfg[key]) not in (int, float) or not -limit <= cfg[key] <= limit:
             raise ValueError(key)
@@ -62,6 +77,11 @@ def load(path):
             raise ValueError('identifier')
     if set(agents).intersection(cfg['other_profiles']):
         raise ValueError('duplicate profile')
+    avatars = cfg['avatars']
+    if not isinstance(avatars, dict) or not avatars.keys() <= agents.keys() or any(
+            not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.png', name)
+            for name in avatars.values()):
+        raise ValueError('avatars')
     for label in [cfg['host'], cfg['location'], *agents.values()]:
         if not isinstance(label, str) or not re.fullmatch(r'[\w -]{1,18}', label) or not label.strip():
             raise ValueError('label')
@@ -85,10 +105,14 @@ def demo(cfg, mode):
 
 
 def page(cfg, mode=None):
-    data = {k: cfg[k] for k in ('host', 'location', 'timezone', 'show_titles')}
+    data = {k: cfg[k] for k in ('host', 'location', 'timezone', 'show_titles', 'brand')}
     data['names'] = list(cfg['agents'].values())
+    data['avatars'] = [cfg['avatars'].get(profile) for profile in cfg['agents']]
     data['demo'] = demo(cfg, mode) if mode else None
     template = (HERE / 'display.html').read_text(encoding='utf-8')
+    template = template.replace('/*STYLE*/', (HERE / 'display.css').read_text(encoding='utf-8'))
+    template = template.replace('LANGUAGE', cfg['locale']).replace(
+        '<!--LANDSCAPE-->', (HERE / 'landscape.html').read_text(encoding='utf-8'))
     return template.replace('/*SETTINGS*/', json.dumps(data).replace('<', r'\u003c'))
 
 

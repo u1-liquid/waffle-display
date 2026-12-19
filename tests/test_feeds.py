@@ -66,6 +66,19 @@ class Feeds(unittest.TestCase):
         self.path.symlink_to(status)
         self.assertEqual(read(), [None, None])
 
+    @patch('kiosk.subprocess.run')
+    @patch('kiosk.subprocess.check_output')
+    def test_configured_mirror(self, query, run):
+        query.return_value = ('Screen 0: current 1920 x 1080, maximum 8192 x 8192\n'
+                              'DP-3 connected 1920x1080+0+0 (normal)\n   1920x1080 75.00*+\n'
+                              'DP-4 connected 1920x1080+0+0 (normal)\n   1920x1080 59.94*+\n')
+        self.path.write_text(json.dumps(self.cfg | {'outputs': {'DP-3': 75, 'DP-4': 59.94}}))
+        kiosk.configure(dashboard.load(self.path)['outputs'])
+        args = run.call_args_list[0].args[0]
+        for name, rate in [('DP-3', '75'), ('DP-4', '59.94')]:
+            start = args.index(name)
+            self.assertEqual(args[start:start+5], [name, '--mode', '1920x1080', '--rate', rate])
+
     def test_outputs(self):
         layout = 'Screen 0: current 1920 x 1080, maximum 8192 x 8192\nDP-1 connected 1920x1080+0+0 (normal)\n   1920x1080 60.00*+\n'
         kiosk.verify_mirror(layout, {'DP-1': 60})

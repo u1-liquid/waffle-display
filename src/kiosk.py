@@ -15,9 +15,7 @@ import tempfile
 
 from dashboard import CONFIG, load, page, revision, unique
 
-DISPLAY = ':90'
 RUNTIME = Path('/run/waffle-kiosk')
-OUTPUTS = {'DP-1': 60}
 BROWSER = '/usr/bin/google-chrome-stable'
 
 
@@ -41,13 +39,13 @@ def verify_mirror(layout, outputs):
         raise ValueError
 
 
-def configure():
+def configure(outputs):
     args = ['/usr/bin/xrandr', '--fb', '1920x1080']
-    for name, rate in OUTPUTS.items():
+    for name, rate in outputs.items():
         args += ['--output', name, '--mode', '1920x1080', '--rate', str(rate),
                  '--pos', '0x0', '--rotate', 'normal', '--scale', '1x1', '--panning', '0x0']
     subprocess.run(args, check=True, timeout=10)
-    verify_mirror(subprocess.check_output(['/usr/bin/xrandr', '--query'], text=True, timeout=5), OUTPUTS)
+    verify_mirror(subprocess.check_output(['/usr/bin/xrandr', '--query'], text=True, timeout=5), outputs)
     subprocess.run(['/usr/bin/xset', 's', 'off'], check=True, timeout=5)
     subprocess.run(['/usr/bin/xset', '-dpms'], check=True, timeout=5)
 
@@ -97,24 +95,25 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     auth = RUNTIME/'authority'
     screen = RUNTIME/'display.html'
-    os.environ.update(HOME=str(RUNTIME), XDG_RUNTIME_DIR=str(RUNTIME), DISPLAY=DISPLAY, XAUTHORITY=str(auth))
+    display = cfg['display']
+    os.environ.update(HOME=str(RUNTIME), XDG_RUNTIME_DIR=str(RUNTIME), DISPLAY=display, XAUTHORITY=str(auth))
     screen.write_text(page(cfg), encoding='utf-8')
     children = []
     auth.touch(mode=0o600, exist_ok=False)
     try:
         subprocess.run(['/usr/bin/xauth', '-f', str(auth), '-q'], check=True, timeout=5,
-                       input=f'add {DISPLAY} MIT-MAGIC-COOKIE-1 {secrets.token_hex(16)}\n', text=True)
+                       input=f'add {display} MIT-MAGIC-COOKIE-1 {secrets.token_hex(16)}\n', text=True)
         if not auth.stat().st_size:
             raise ValueError
         read, write = os.pipe()
         with os.fdopen(read, 'rb', buffering=0) as ready:
             with os.fdopen(write, 'wb'):
-                children.append(subprocess.Popen(['/usr/lib/xorg/Xorg', DISPLAY, 'vt1', '-keeptty',
+                children.append(subprocess.Popen(['/usr/lib/xorg/Xorg', display, 'vt1', '-keeptty',
                     '-novtswitch', '-nolisten', 'tcp', '-auth', str(auth), '-displayfd', str(write),
                     '-logfile', str(RUNTIME/'Xorg.log'), '-noreset', '-nocursor'], pass_fds=(write,)))
-            if not select.select([ready], [], [], 15)[0] or ready.read(8) != (DISPLAY[1:]+'\n').encode():
+            if not select.select([ready], [], [], 15)[0] or ready.read(8) != (display[1:]+'\n').encode():
                 raise RuntimeError
-        configure()
+        configure(cfg['outputs'])
         children.append(subprocess.Popen([BROWSER, '--kiosk', '--ozone-platform=x11',
             '--user-data-dir='+str(RUNTIME/'profile'), '--no-first-run', '--no-default-browser-check',
             '--disable-background-networking', '--disable-sync', '--disable-component-update',

@@ -4,9 +4,8 @@ After=local-fs.target
 
 [Service]
 Type=exec
-User=hermes
+User=%i
 Group=waffle-read
-Environment=HOME=/home/hermes
 ExecStart=/usr/bin/python3 -EsB /opt/waffle/status.py
 RuntimeDirectory=waffle-feed
 RuntimeDirectoryMode=0750

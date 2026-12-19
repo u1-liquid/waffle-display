@@ -1,127 +1,86 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<html lang="LANGUAGE"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Waffle Display</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#11121e;color:#f5f4ff;--accent:#babaff;--dim:#afb2cb;--line:#343548;font:32px 'Liberation Sans',sans-serif;font-variant-numeric:tabular-nums;overflow:hidden;cursor:none}
-section{position:absolute;inset:0;width:1920px;height:1080px;padding:56px 80px;transform-origin:top left;isolation:isolate}
-header,footer,.pair{display:flex;align-items:center;justify-content:space-between}
-header{height:64px;font-size:34px}header b:before{content:'';display:inline-block;background:var(--accent);width:26px;height:34px;clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%);margin-right:20px;vertical-align:middle}
-small,footer,time{font:23px 'DejaVu Sans Mono',monospace;letter-spacing:1px;color:var(--dim)}time{color:inherit;font-size:30px}
-footer{position:absolute;bottom:42px;width:1760px;border-top:1px solid var(--line);padding-top:25px}
-main{display:grid;grid-template-columns:1100px 580px;gap:80px;margin-top:73px}
-h1{font-size:62px;letter-spacing:-2px;margin:0 0 34px}em{color:var(--accent);font-style:normal}
-article{display:grid;grid-template-columns:90px 370px 1fr auto;align-items:center;height:126px;border-top:1px solid var(--line);font-size:36px}
-article i{background:var(--color);color:ivory;width:64px;height:64px;border-radius:50%;font:italic bold 42px/64px Georgia,serif;text-align:center}
-article b,article small,p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}article b{margin-right:20px}
-article:has(small:not(:empty)){grid-template-rows:72px 42px;align-content:center}article small{grid-column:2/-1}article small:empty{display:none}
-article span{color:#dadbef}article time{font-size:28px;color:var(--accent)}.quiet,.quiet span,.quiet time{color:var(--dim)}.quiet b{font-weight:400}.quiet i{background:#292b3d;color:var(--dim)}
-aside{padding:40px;background:#1c1e30;border-radius:25px;align-self:start;height:748px}.pair{margin:12px 0 6px}strong{font-size:44px}
-#rates{font-size:24px;color:#86ceff}#rates b+b{color:#ffbe89}hr{border:0;border-top:1px solid var(--line);margin:20px 0}
-canvas{display:block;background:linear-gradient(transparent 98%,#37384d 98%)}p{font-size:26px;margin:12px 0;line-height:1.4}
-#notice{position:absolute;top:58px;left:50%;transform:translateX(-50%);padding:12px 36px;background:#224340;color:#b5f7db;border-radius:40px;font-size:26px}
-#landscape,body[data-mode=C] main,body[data-mode=C] #now{display:none}body[data-mode=C] #landscape{display:block}
-body[data-mode=C]{color:#fff4de;--accent:#ffcca4;--dim:#efdfdb;--line:transparent}
-#landscape{margin-top:96px}#sky{position:absolute;inset:0;z-index:-2;background:linear-gradient(#191724,#28243e 56%,#bc7168)}
-#clock{font:320px/1.12 'Liberation Serif',serif;letter-spacing:-17px;margin-left:-9px;height:350px}
-#date{font-size:26px}#stars{fill:#ffefdb}#sun{fill:var(--accent);transform:translate(310px,-140px)}
-#far{fill:#585079}#mid{fill:#383654}#near{fill:#25243f}#base{fill:#181825}
-[data-scene=dawn] #sky{background:linear-gradient(#303157,#926780 49%,#ffb08e 72%,#ffda9e)}
-[data-scene=dawn] #sun{transform:translate(475px,-66px);fill:#fff1ce}
-[data-scene=dawn] #far{fill:#a76e82}[data-scene=dawn] #mid{fill:#704d6c}
-[data-scene=day] #sky{background:linear-gradient(#164561,#367fa2 43%,#96d4ce 72%,#ffecba)}
-[data-scene=day] #sun{transform:translate(660px,-461px);fill:#fff4ce}
-:is([data-scene=day],[data-scene=dawn]) #stars{display:none}
-[data-scene=day] #far{fill:#538797}[data-scene=day] #mid{fill:#326072}[data-scene=day] #near{fill:#224354}[data-scene=day] #base{fill:#152d40}
-[data-scene=night] #sun{transform:translate(609px,-449px);fill:#f4edcf}
-[data-scene=night] #sky{background:linear-gradient(#090e23,#202449 56%,#414575 78%,#826690)}
-[data-scene=night] #far{fill:#33375c}[data-scene=night] #mid{fill:#26294c}
-#clouds{display:none;fill:#fff8dc;opacity:.36}:is([data-scene=day],[data-scene=dawn],[data-sky]) #clouds{display:block}
-[data-sky=clear] #clouds{display:none}[data-sky]:not([data-sky=clear],[data-sky=part]) :is(#sun,#stars){opacity:.14}
-#weather{position:absolute;top:610px;left:84px;color:#fff6e4;text-shadow:0 2px 8px #101c3277}
-#weather:before{content:'';position:absolute;inset:-130px -260px -130px -180px;background:radial-gradient(ellipse at 32% 49%,#0f2039db 20%,transparent 70%);z-index:-1}
-.line,#nums{display:flex;align-items:center;gap:30px}#temp{font:112px/1 'Liberation Serif',serif;letter-spacing:-4px}#place{font-size:28px;letter-spacing:3px}
-#condition{font-size:40px;border-left:1px solid #fff6;padding-left:30px}#nums{font-size:30px;margin-top:21px}#updated{font-size:21px;letter-spacing:1px;color:#d4dfec;margin-top:26px}
-#glyph{width:76px;height:76px;stroke:#ffe0ad;stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
-#landscape:not([data-sky]) :is(#temp,#nums,#glyph),#rain,#snow{display:none}
-:is([data-sky=rain],[data-sky=storm]) #rain,[data-sky=snow] #snow{display:block}
-[data-sky=storm] #sky{filter:brightness(.7)}[data-sky=fog] #sky{filter:contrast(.6)}
-@media(prefers-reduced-motion:no-preference){
-[data-sky] #clouds{animation:drift 40s linear infinite alternate}
-#rain .fall{animation:rainfall var(--speed) linear infinite}#snow .fall{animation:snowfall var(--speed) linear infinite}}
-@keyframes drift{to{translate:95px 0}}@keyframes rainfall{to{transform:translate(-324px,1080px)}}@keyframes snowfall{50%{transform:translate(-42px,540px)}to{transform:translateY(1080px)}}
-</style>
+<style>/*STYLE*/</style>
 <body data-mode="A"><section>
-<header><b>waffle　<small>/　HERMES</small></b><time id="now"></time><small id="host"></small></header>
-<main><div><h1>Working　<em id="active"></em> <small id="total"></small></h1><div id="roster"></div></div>
-<aside><small>SYSTEM　/　LAST 10 MIN</small>
+<header><b><span id="host"></span>　<small> /　HERMES</small></b><time id="now"></time><small id="company"></small></header>
+<main><div><h1><em id="active"></em><small id="total"></small></h1><div id="roster"></div></div>
+<aside><small id="machine"></small>
 <div class="pair">CPU<strong id="cpu"></strong></div><canvas width="500" height="80"></canvas>
-<div class="pair">Memory<strong id="memory"></strong></div><canvas width="500" height="70"></canvas>
-<div class="pair" id="rates"><b id="rx"></b><b id="tx"></b></div><canvas width="500" height="80"></canvas>
-<hr><small>RECENT ACTIVITY</small><div id="events"></div></aside></main>
-<div id="landscape"><svg id="sky" width="1920" height="1080" aria-hidden="true">
-<defs><radialGradient id="halo"><stop stop-color="#ffeec7" stop-opacity=".26"/><stop offset="1" stop-color="#ffeec7" stop-opacity="0"/></radialGradient></defs>
-<g id="stars"></g><g id="sun"><circle cx="812" cy="797" r="300" fill="url(#halo)"/><circle cx="812" cy="797" r="113"/></g>
-<path id="clouds" d="M980 468q81-13 144-9q99-61 188-16q46-7 102 25ZM1360 551q100-16 201-22q59-37 151 2l189 20ZM80 704q180-22 297-15q109-44 191-9l220 24Z"/>
-<path id="far" d="M0 765L180 812 480 768 790 873 1190 803 1280 820 1650 705 1920 779V1080H0Z"/>
-<path id="mid" d="M0 706L340 839 460 813 803 906 1160 831 1410 850 1920 740V1080H0Z"/>
-<path id="near" d="M0 790Q340 830 650 926Q980 946 1360 876T1920 836V1080H0Z"/>
-<path id="base" d="M0 874Q380 920 940 965Q1530 945 1920 865V1080H0Z"/>
-<g id="rain"><rect width="1920" height="1080" fill="#29455e" opacity=".46"/></g>
-<g id="snow"><rect width="1920" height="1080" fill="#738bb0" opacity=".3"/></g></svg>
+<div class="pair"><span id="memLabel"></span><strong class="memory" id="memory"></strong></div><canvas width="500" height="70"></canvas>
+<div class="pair" id="rates"><div><span id="rxLabel"></span> <b id="rx"></b></div><div><span id="txLabel"></span> <b id="tx"></b></div></div>
+<canvas id="network" width="500" height="80"></canvas>
+<hr><small id="recent"></small><div id="events"></div></aside></main>
+<div id="landscape"><svg id="sky" width="1920" height="1080" aria-hidden="true"><!--LANDSCAPE--></svg>
 <small id="date"></small><div id="clock"></div>
-<div id="weather"><div class="line"><span id="temp"></span><svg id="glyph" viewBox="0 0 64 64"><path/></svg><div id="condition"></div><span id="place"></span></div>
-<div id="nums"></div><div id="updated"></div></div></div>
-<footer><span id="signal"></span><span id="counts"></span><span id="metrics"></span></footer><div id="notice" hidden>Task completed</div></section>
+<div id="weather"><div class="line"><div class="unit"><span id="temp"></span><sup>°C</sup></div>
+<div class="place"><svg id="glyph" viewBox="0 0 64 64" aria-hidden="true"><path/></svg><div id="condition"></div><span id="place"></span></div></div>
+<div class="nums"><div><label id="highLabel"></label><span id="high"></span></div><div><label id="lowLabel"></label><span id="low"></span></div>
+<div><label id="humidityLabel"></label><span id="humidity"></span></div><div><label id="chanceLabel"></label><span id="chance"></span></div></div>
+<div id="updated"></div></div></div>
+<footer><span id="brand"></span><span id="counts"></span><span id="signal"></span></footer>
+<div id="notice" hidden></div></section>
 <script>
 'use strict';
 const cfg=/*SETTINGS*/;
 const $=id=>document.getElementById(id), text=(id,v)=>$(id).textContent=v;
 const {names,timezone:timeZone}=cfg;
+const ja=document.documentElement.lang==='ja', zone=ja&&timeZone==='Asia/Tokyo'?'JST':timeZone;
 let formatter,date;
 try{
   formatter=new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-  date=new Intl.DateTimeFormat('en-GB',{timeZone,dateStyle:'full'});
+  date=new Intl.DateTimeFormat(ja?'ja-JP':'en-GB',{timeZone,dateStyle:'full'});
 }catch(error){
   if(!(error instanceof RangeError)) throw error;
 }
 const clock=t=>formatter.format(t*1000).slice(0,5), day=t=>date.format(t*1000);
 function resize(){document.querySelector('section').style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
 resize();addEventListener('resize',resize);
-text('host',cfg.host);text('place',cfg.location);text('total',`/ ${names.length} agents`);
+document.title=cfg.host;
+text('host',cfg.host);text('company',cfg.brand);text('place',cfg.location);text('total',` / ${names.length} agents`);
+text('machine',cfg.host.toUpperCase()+'　/　'+(ja?'過去 10 分':'LAST 10 MIN'));
+$('active').before(ja?'いまの作業　':'Working　');text('memLabel',ja?'メモリ':'Memory');
+const receive=ja?'受信':'RX', send=ja?'送信':'TX';
+text('rxLabel',receive);text('txLabel',send);
+$('network').setAttribute('aria-label',ja?'過去10分の受信・送信速度':'Receive and send rates over the last 10 minutes');
+text('recent',ja?'最近の動き':'RECENT ACTIVITY');text('notice',ja?'✓　作業が完了しました':'Task completed');
+text('highLabel',ja?'最高':'High');text('lowLabel',ja?'最低':'Low');
+text('humidityLabel',ja?'湿度':'Humidity');text('chanceLabel',ja?'今日の最大降水確率':'Max precip.');
+const statuses=ja?{turn:'ターン予約中',gateway:'ゲートウェイ稼働中',task:'タスクを実行中',idle:'待機中'}:
+                  {turn:'Active turn',gateway:'Gateway active',task:'Running task',idle:'Idle'};
 const rows=names.map((name,i)=>{
   const row=document.createElement('article');
   for(const tag of ['i','b','span','time','small']) row.append(document.createElement(tag));
   row.children[0].textContent=[...name][0];row.children[1].textContent=name;
   row.style.setProperty('--color',['#7474a8','#416f74','#976259','#926383','#556f99'][i]);
+  if(cfg.avatars[i]){
+    const avatar=new Image();
+    avatar.alt='';
+    avatar.onload=()=>row.children[0].replaceChildren(avatar);
+    avatar.src='file:///opt/waffle/avatars/'+encodeURIComponent(cfg.avatars[i]);
+  }
   $('roster').append(row);return row;
 });
 function svg(parent,tag,attrs){
   const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
   for(const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
-  parent.append(node);return node;
+  parent.append(node);
 }
-function field(kind){
-  const rain=kind==='rain',dx=rain?324:0;
-  for(let i=0;i<3;i++){
-    const layer=svg($(kind),'g',{class:'fall',style:`--speed:${rain?7+i*2:36+i*9}s`});
-    const group=svg(layer,'g',{id:kind+i});
-    for(let j=0;j<210;j++){
-      const x=Math.random()*1920,y=Math.random()*1080,opacity=.08+Math.random()*.45;
-      if(rain) svg(group,'path',{d:`M${x} ${y}l-6 20`,stroke:'#d3efff',opacity});
-      else svg(group,'circle',{cx:x,cy:y,r:1+Math.random()*3,fill:'white',opacity});
-    }
-    for(const [x,y] of [[1920,0],[dx,-1080],[dx?dx-1920:1920,-1080]]) svg(layer,'use',{href:'#'+group.id,x,y});
-  }
+for(let i=1;i<=44;i++) svg($('stars'),'circle',{cx:i*751%1910,cy:26+i*i*29%690,r:1+i%3*.6,opacity:.3+i%5*.15});
+// Continue each falling field across the top and side edges.
+for(const layer of document.querySelectorAll('.fall')){
+  const group=layer.firstElementChild,dx=layer.parentNode.id==='rain'?324:0;
+  for(const [x,y] of [[1920,0],[dx,-1080],[dx?dx-1920:1920,-1080]]) svg(layer,'use',{href:'#'+group.id,x,y});
 }
-for(let i=0;i<110;i++) svg($('stars'),'circle',{cx:i*137%1920,cy:i*i*41%665,r:1+i%4*.45,opacity:.25+i%5*.12});
 const conditions=new Map();
-for(const [codes,label,sky] of [
-  [[0,1],'Clear','clear'],[[2],'Partly cloudy','part'],[[3],'Overcast','cloud'],[[45,48],'Fog','fog'],
-  [[51,53,55],'Drizzle','rain'],[[56,57,66,67],'Freezing rain','rain'],[[61,63,65],'Rain','rain'],
-  [[71,73,75,77,85,86],'Snow','snow'],[[80,81,82],'Showers','rain'],[[95,96,99],'Thunderstorm','storm']
-]) for(const code of codes) conditions.set(code,[label,sky]);
+for(const [codes,en,jp,sky] of [
+  [[0],'Clear','快晴','clear'],[[1],'Clear','晴れ','clear'],[[2],'Partly cloudy','晴れ時々曇り','part'],
+  [[3],'Overcast','曇り','cloud'],[[45,48],'Fog','霧','fog'],[[51,53,55],'Drizzle','霧雨','rain'],
+  [[56,57,66,67],'Freezing rain','着氷性の雨','rain'],[[61,63,65],'Rain','雨','rain'],
+  [[71,73,75,77],'Snow','雪','snow'],[[80,81,82],'Showers','にわか雨','rain'],
+  [[85,86],'Snow showers','にわか雪','snow'],[[95],'Thunderstorm','雷雨','storm'],[[96,99],'Storm with hail','ひょう・雷雨','storm']
+]) for(const code of codes) conditions.set(code,[ja?jp:en,sky]);
 const cloud='M17 40a11 11 0 0 1 0-22a15 15 0 0 1 29 3a10 10 0 1 1 2 19Z';
 const glyphs={cloud,part:cloud+'M45 8a10 10 0 0 1 13 13',fog:'M10 20H48M16 32H55M8 44H44',
   rain:cloud+'M21 48l-4 9M34 48l-4 9M47 48l-4 9',storm:cloud+'M33 31L21 48H33L28 60L46 42H34L39 31',
@@ -183,45 +142,55 @@ function showWeather(now,idle){
   if(!idle||!weather) delete scene.dataset.sky;
   if(!idle) return;
   const [at,temp,humidity,code,hi,lo,rain]=weather||[];
-  const [label,sky]=conditions.get(code)||['Forecast unavailable'];
+  const [label,sky]=conditions.get(code)||[ja?'天気を取得できません':'Forecast unavailable'];
   if(sky) scene.dataset.sky=sky;
-  const kind=sky==='storm'?'rain':sky;
-  if(['rain','snow'].includes(kind)&&!$(kind).querySelector('.fall')) field(kind);
   $('glyph').firstElementChild.setAttribute('d',glyphs[sky==='clear'&&document.body.dataset.scene==='night'?'moon':sky]||'');
-  text('condition',label);text('temp',weather?`${+temp.toFixed(1)}°C`:'');
-  text('nums',weather?`High ${+hi.toFixed(1)}°　 Low ${+lo.toFixed(1)}°　 Humidity ${humidity}%　 Max precip. ${rain}%`:'');
-  text('updated',weather?`${lost||now-at>=1200?'Last known · ':''}${clock(at)} ${timeZone}　 /　 ${cfg.demo?'Demo':'Open-Meteo'}`:'Open-Meteo');
+  const degrees=v=>String(Number(v.toFixed(1))).replace('-','−');
+  text('condition',label);text('temp',weather?degrees(temp):'');
+  text('high',weather?degrees(hi)+'°':'');text('low',weather?degrees(lo)+'°':'');
+  text('humidity',weather?humidity+'%':'');text('chance',weather?rain+'%':'');
+  const source=cfg.demo?(ja?'デモ':'Demo'):'Open-Meteo';
+  const stale=lost||now-at>=1200?(ja?'前回の情報　':'Last known · '):'';
+  text('updated',weather?`${stale}${clock(at)} ${zone}${ja?' 更新':''}　 /　 ${source}`:source);
 }
 function render(now=Date.now()/1000){
   const s=valid(snapshot)&&snapshot.at<=now&&now<snapshot.until?snapshot:null;
   const idle=s?.mode==='C'&&s.state==='idle'&&s.gateway===0&&s.rows.every(r=>r?.[0]==='idle')&&s.today!==null&&s.waiting!==null;
   const hour=Number(clock(now).slice(0,2));
   document.body.dataset.mode=idle?'C':'A';document.body.dataset.scene=hour<5||hour>=19?'night':hour<8?'dawn':hour<16?'day':'dusk';
-  text('now',formatter.format(now*1000)+' '+timeZone);text('date',day(now)+'　 /　 '+timeZone);text('clock',clock(now));showWeather(now,idle);
+  text('now',formatter.format(now*1000)+' '+zone);
+  const parts=Object.fromEntries(date.formatToParts(now*1000).map(p=>[p.type,p.value]));
+  text('date',(ja?`${parts.month} 月 ${parts.day} 日　${parts.weekday}`:day(now))+'　 /　 '+zone);
+  text('clock',clock(now));showWeather(now,idle);
   text('active',s?.rows.filter(r=>r&&r[0]!=='idle').length||(s?.rows.every(Boolean)?'0':'—'));
   rows.forEach((el,i)=>{
     const r=s?.rows[i],busy=r&&r[0]!=='idle';el.classList.toggle('quiet',!busy);
-    el.children[2].textContent=r?({turn:'Active turn',gateway:'Gateway active',task:'Running task',idle:'Idle'})[r[0]]:'Unknown';
+    el.children[2].textContent=r?statuses[r[0]]:ja?'待機中':'Unknown';
     const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
-    el.children[3].textContent=t===null?'—':t>=604800?'7d+':(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+    el.children[3].textContent=t===null?'—':t>=604800?(ja?'7日以上':'7d+'):(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
     el.children[4].textContent=cfg.show_titles===true&&r?.[0]==='turn'&&s.mode==='A'&&s.state==='busy'
       &&integer(s.gateway,9999)&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
   });
   const history=s?.history??[],latest=history.at(-1),value=i=>latest?.[i]==null?'—':latest[i]+'%';
-  text('cpu',value(1));text('memory',value(2));const rx=rate(latest?.[3]),tx=rate(latest?.[4]);text('rx','RX '+rx);text('tx','TX '+tx);
+  text('cpu',value(1));text('memory',value(2));const rx=rate(latest?.[3]),tx=rate(latest?.[4]);text('rx',rx);text('tx',tx);
   const scale=Math.max(1,...history.map(p=>Math.max(p[3]??0,p[4]??0)));
   const [cpu,mem,net]=document.querySelectorAll('canvas');
   chart(cpu,history,1,'#babaff',now);chart(mem,history,2,'#9cdacf',now);
   chart(net,history,3,'#86ceff',now,scale);chart(net,history,4,'#ffbe89',now,scale);
   const list=$('events');list.replaceChildren();
   for(const [when,who,kind] of s?.events??[]){
-    const p=document.createElement('p'),time=document.createElement('small');time.textContent=(day(now)===day(when)?'':'Prev ')+clock(when);
-    p.append(time,`　${names[who]??'Agent'} ${kind}`);list.append(p);
+    const p=document.createElement('p'),time=document.createElement('small');
+    time.textContent=(day(now)===day(when)?'':ja?'昨日 ':'Prev ')+clock(when);
+    p.append(time,ja?(names[who]??'担当不明')+'　'+(kind==='claimed'?'作業を受領':'作業を完了'):`${names[who]??'Agent'} ${kind}`);
+    list.append(p);
   }
   if(!list.childElementCount) list.textContent='—';
-  text('metrics',idle?`CPU ${value(1)}　MEM ${value(2)}　RX ${rx}　TX ${tx}`:timeZone);
-  text('counts',`Done today ${s&&day(now)===day(s.at)?s.today??'—':'—'}　 Waiting ${s?.waiting??'—'}`);
-  text('signal',idle?'Idle':!s||s.state==='unknown'?'Unavailable':s.gateway?`Gateway active · ${s.gateway}`:s.state==='busy'?'Working':'Confirming idle');
+  text('brand',idle?`CPU ${value(1)}　MEM ${value(2)}　${receive} ${rx}　${send} ${tx}`:cfg.brand);
+  const today=s&&day(now)===day(s.at)?s.today??'—':'—',waiting=s?.waiting??'—';
+  text('counts',ja?`本日完了　${today} 件　　 待ち　${waiting} 件`:`Done today ${today}　 Waiting ${waiting}`);
+  text('signal',idle?statuses.idle:!s||s.state==='unknown'?(ja?'確認不可':'Unavailable'):
+    s.gateway?(ja?'ゲートウェイ稼働　':'Gateway active · ')+s.gateway:
+    s.state==='busy'?(ja?'作業中':'Working'):(ja?'待機確認中':'Confirming idle'));
   if(s?.notice>seen&&s.notice<=now&&now-s.notice<4) seen=s.notice;
   $('notice').hidden=!s||now>=seen+4||now<seen;
 }
@@ -247,9 +216,9 @@ function refresh(){
 }
 if(!date){
   const screen=document.querySelector('section'),heading=document.createElement('h1');
-  heading.textContent=`Unsupported time zone: ${timeZone}`;
+  heading.textContent=(ja?'未対応のタイムゾーン: ':'Unsupported time zone: ')+timeZone;
   screen.setAttribute('role','alert');
-  screen.replaceChildren(heading,'Update the browser or choose an IANA time zone supported by both Python and the browser. Then regenerate the demo or restart the kiosk.');
+  screen.replaceChildren(heading,ja?'ブラウザを更新するか、Pythonとブラウザの両方が対応するIANAタイムゾーンを選び、デモを再生成するかキオスクを再起動してください。':'Update the browser or choose an IANA time zone supported by both Python and the browser. Then regenerate the demo or restart the kiosk.');
 }else if(cfg.demo){
   receiveWeather([snapshot.at-120,18.5,64,2,21,11,20],snapshot.at);render(snapshot.at);
 }else{

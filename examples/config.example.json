@@ -8,5 +8,10 @@
   "other_profiles": [],
   "boards": [],
   "interfaces": ["eth0"],
-  "show_titles": false
+  "show_titles": false,
+  "locale": "en",
+  "brand": "Waffle Display",
+  "avatars": {},
+  "display": ":90",
+  "outputs": {"DP-1": 60}
 }
