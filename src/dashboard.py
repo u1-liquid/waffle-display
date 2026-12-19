@@ -42,7 +42,8 @@ def load(path):
     cfg = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
     keys = {'host', 'location', 'latitude', 'longitude', 'timezone', 'agents',
             'other_profiles', 'boards', 'interfaces', 'show_titles'}
-    defaults: dict = dict(locale='en', brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60})
+    defaults: dict = dict(locale='en', brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60},
+                          cron_names={})
     if (not isinstance(cfg, dict) or cfg.keys() - defaults.keys() != keys
             or type(cfg['show_titles']) is not bool):
         raise ValueError('settings')
@@ -77,6 +78,11 @@ def load(path):
             raise ValueError('identifier')
     if set(agents).intersection(cfg['other_profiles']):
         raise ValueError('duplicate profile')
+    names = cfg['cron_names']
+    if not isinstance(names, dict) or not names.keys() <= agents.keys() or any(
+            not isinstance(jobs, dict) or any(not job.strip() or not isinstance(name, str)
+                                              for job, name in jobs.items()) for jobs in names.values()):
+        raise ValueError('cron_names')
     avatars = cfg['avatars']
     if not isinstance(avatars, dict) or not avatars.keys() <= agents.keys() or any(
             not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.png', name)
@@ -97,6 +103,7 @@ def demo(cfg, mode):
         rows[:3] = active[:len(rows)]
     return dict(at=at, until=at+5, state=mode, mode='A' if mode == 'busy' else 'C',
                 rows=rows, titles=[None]*len(rows), gateway=int(mode == 'busy'),
+                cron=[0]*len(rows), cron_titles=[None]*len(rows),
                 today=14, waiting=3, notice=None,
                 events=[[at-130, 0, 'claimed'], [at-610, len(rows)-1, 'completed'],
                         [at-990, 0, 'completed']],

@@ -132,6 +132,90 @@ class Browser(unittest.TestCase):
         dom = self.render(None, view=view)
         self.assertIn('>認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
 
+    def test_missing_row_during_work_and_expiry(self):
+        for locale, fallback, unavailable in [('ja', '待機中', '確認不可'), ('en', 'Unknown', 'Unavailable')]:
+            with self.subTest(locale=locale):
+                self.cfg.update(locale=locale, show_titles=True)
+                dom = self.render('busy', '''
+                  const at=snapshot.at;
+                  const row=i=>[rows[i].querySelector('span').textContent,rows[i].lastChild.textContent].join(':');
+                  snapshot.rows[0]=['cron',1];snapshot.cron[0]=1;snapshot.cron_titles[0]=btoa('Garden');
+                  snapshot.rows[1]=null;render(at);
+                  document.body.dataset.live=[row(0),row(1),document.body.dataset.mode].join('|');
+                  snapshot.state='unknown';render(at);
+                  document.body.dataset.unknown=[row(1),$('signal').textContent,document.body.dataset.mode].join('|');
+                  snapshot.state='busy';render(at);
+                  render(at+5);
+                  document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
+                ''')
+                body = dom.partition('<section')[0]
+                self.assertIn(f'data-live="CRON:Garden|{fallback}:|A"', body)
+                self.assertIn(f'data-unknown="{fallback}:|{unavailable}|A"', body)
+                self.assertIn(f'data-after="{fallback}:|{unavailable}|A"', body)
+
+    def test_other_cron_summary(self):
+        for locale, label in [('en', 'Other CRON'), ('ja', '表示外のCRON')]:
+            with self.subTest(locale=locale):
+                self.cfg['locale'] = locale
+                dom = self.render('idle', '''
+                  const at=snapshot.at, total=$('total'), heading=total.parentElement;
+                  snapshot.state='busy';snapshot.mode='A';snapshot.other_cron=2;render(at);
+                  document.body.dataset.summary=[$('active').textContent,total.textContent,
+                                                 $('roster').childElementCount,document.body.dataset.mode].join('|');
+                  snapshot.other_cron=999999;render(at);
+                  const range=document.createRange();range.selectNodeContents(total);
+                  document.body.dataset.fits=total.textContent.endsWith('×999999')&&range.getClientRects().length===1
+                    &&total.getBoundingClientRect().top<$('active').getBoundingClientRect().bottom
+                    &&total.getBoundingClientRect().right<=heading.getBoundingClientRect().right
+                    &&heading.scrollWidth<=heading.clientWidth&&heading.clientWidth===1100;
+                  snapshot.other_cron=1000000;render(at);
+                  document.body.dataset.invalid=total.textContent;
+                  snapshot.other_cron=1;render(at);
+                  snapshot.other_cron=0;snapshot.state='idle';render(at);
+                  document.body.dataset.cleared=total.textContent;
+                  snapshot.other_cron=1;snapshot.state='busy';render(at);render(at+5);
+                  document.body.dataset.expired=total.textContent;
+                ''')
+                body = dom.partition('<section')[0]
+                self.assertIn(f'data-summary="0| / 5 agents · {label} ×2|5|A"', body)
+                self.assertIn('data-fits="true"', body)
+                self.assertIn('data-invalid=" / 5 agents"', body)
+                self.assertIn('data-cleared=" / 5 agents"', body)
+                self.assertIn('data-expired=" / 5 agents"', body)
+
+    def test_cron_roster(self):
+        view = dashboard.demo(self.cfg, 'busy')
+        view['rows'][0] = ['cron', 62]
+        view['cron'][:3] = [1, 2, 1]
+        view['cron_titles'][0] = status.encode_title('Garden <b>report</b>')
+        dom = self.render(None, view=view)
+        self.assertNotIn('Garden', dom)
+        self.assertIn('>CRON<', dom)
+        self.assertIn('>Running task + CRON ×2<', dom)
+        self.assertIn('>Gateway active + CRON<', dom)
+        self.cfg.update(show_titles=True, locale='ja')
+        dom = self.render(None, view=view)
+        self.assertIn('>Garden &lt;b&gt;report&lt;/b&gt;<', dom)
+        self.assertIn('>タスクを実行中 + CRON ×2<', dom)
+
+    def test_cron_returns_from_ambient_and_expires(self):
+        self.cfg['show_titles'] = True
+        dom = self.render('idle', '''
+          const at=snapshot.at;
+          snapshot.state='busy';snapshot.mode='A';snapshot.rows[0]=['cron',0];
+          snapshot.cron[0]=1;snapshot.cron_titles[0]=btoa('Garden');render(at);
+          document.body.dataset.started=[document.body.dataset.mode,rows[0].querySelector('span').textContent,
+                                         rows[0].lastChild.textContent].join(':');
+          snapshot.cron[0]=10000;render(at);
+          document.body.dataset.invalid=rows[0].lastChild.textContent;
+          snapshot.cron[0]=1;render(at);render(at+5);
+          document.body.dataset.expired=rows[0].lastChild.textContent;
+        ''')
+        self.assertIn('data-started="A:CRON:Garden"', dom)
+        self.assertIn('data-invalid=""', dom)
+        self.assertIn('data-expired=""', dom)
+        self.assertIn('>Unavailable<', dom)
+
     def test_titles_and_expiry(self):
         self.cfg['show_titles'] = True
         dom = self.render('busy', '''

@@ -43,6 +43,16 @@ Choose an IANA zone supported by **both** Python `zoneinfo` and the display brow
 - `interfaces` lists physical Linux network devices to sum, e.g. `["eth0"]`. Check `ip -brief link` and `/sys/class/net`; exclude bridges, virtual devices and loopback to avoid double counting. Rates use decimal bytes/s. Missing devices, counter resets and sampling gaps produce dashes, not zeroes.
 - `show_titles` defaults to `false`. Keep it off on shared screens. **When enabled, titles appear unredacted, including any personal information or secrets.** The display shows up to 48 characters of the session title only for an unambiguous active turn with matching ownership. It never substitutes message text. Base64 is not encryption. Use only trusted labels, configuration and local accounts; do not share generated pages containing private labels.
 
+### Scheduled work
+
+`CRON` marks a running job on its profile's row, alongside any other activity. `×2` means two jobs are running. Cron alone brings back Mission Control. Ambient needs 60 continuous seconds of confirmed idle after work ends.
+
+While jobs run under `other_profiles`, the heading shows their combined count (e.g. `Other CRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row reads `Unknown` in English or `待機中` in Japanese. The row label alone does not confirm inactivity. An expired sample clears job markers and titles and shows `Unavailable` (`確認不可`) in the footer.
+
+The collector reads `cron/executions.db` under each profile home, including `other_profiles`. A home without cron history needs no ledger. Only started, unfinished `running` attempts with a matching live Linux process and less than two hours since the last progress update (or claim if no update) count. Claims and finished jobs do not count. An unreadable ledger, uncertain process identity, stalled run or unresolved handoff prevents confirmed idle. Gateway counts can overlap the roster; do not add them together.
+
+To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garden report"}}` to your private JSON configuration. Replace the example keys with the exact `agents` profile and job ID. Only enable `show_titles` on a private screen: it also enables eligible turn titles. The oldest running job gets up to 48 characters of plain text. Missing or invalid names stay blank. The browser receives neither the mapping nor job IDs. Waffle never uses `jobs.json`, prompts, output or cron session titles as names.
+
 ## Dedicated Linux console
 
 This is an example for a dedicated seat, not a desktop overlay. Use x86-64 Linux with Landlock ABI 3+, pidfds, systemd, logind, PAM, readable host `/proc/1/net/dev`, rootless Xorg, xauth, xrandr, xset, Liberation/DejaVu fonts, and Chrome with a working unprivileged sandbox. Install the distribution packages first (on Debian-like systems: `python3`, `tzdata`, `ca-certificates`, `libpam-systemd`, `xserver-xorg`, `xauth`, `x11-xserver-utils`, `fonts-liberation`, `fonts-dejavu-core`, plus Chrome). Do not disable the browser sandbox.

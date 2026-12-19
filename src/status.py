@@ -89,7 +89,7 @@ def active_work(root, identity, profile, deadline):
             or any(not isinstance(u, dict) or not isinstance(u.get('kind'), str) or not u['kind'] for u in units)
             or time.monotonic() >= deadline):
         raise ValueError
-    return max(count, len(units))
+    return max(count, len(units)), [u for u in units if u['kind'] == 'cron']
 
 
 @contextmanager
@@ -157,7 +157,8 @@ def turns(path, now, profile):
         if len(starts) == 1 and profile is not None:
             try:
                 rows = db.execute('''SELECT s.source,s.chat_type,s.chat_id,s.thread_id,s.session_key,
-                    CASE WHEN length(cast(s.title as blob)) BETWEEN 1 AND 1024 THEN s.title END
+                    CASE WHEN lower(trim(s.source)) <> 'cron'
+                         AND length(cast(s.title as blob)) BETWEEN 1 AND 1024 THEN s.title END
                     FROM session_turn_leases l JOIN sessions s ON s.id=l.conversation_id COLLATE BINARY
                     WHERE l.expires_at>? AND s.profile_name=? COLLATE BINARY
                     AND typeof(l.conversation_id)='text' AND typeof(s.id)='text'
@@ -170,6 +171,47 @@ def turns(path, now, profile):
             except ERRORS:
                 pass  # A missing title does not invalidate the lease.
         return min(starts, default=None), None
+
+
+def cron_time(value):
+    stamp = datetime.fromisoformat(value)
+    if stamp.tzinfo is None:
+        raise ValueError
+    return timestamp(stamp.timestamp())
+
+
+def cron_runs(path, now, wedged):
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError
+    except FileNotFoundError:
+        return [], True  # Homes without cron history have no ledger.
+    runs = []
+    valid = True
+    with database(path) as db:
+        for job, pid, ticks, claim, start, progress, finished, pending, state in db.execute('''
+                SELECT job_id,pid,process_started_at,claimed_at,started_at,progress_at,
+                       finished_at,handoff_pending,status FROM executions
+                WHERE status IS NULL OR status NOT IN ('claimed','completed','failed','unknown','cancelled','missed')
+                LIMIT 10000'''):
+            if len(runs) >= 9999:
+                raise ValueError
+            try:
+                if (state != 'running' or pending != 0 or finished is not None
+                        or not isinstance(job, str) or not job.strip() or (job, pid) in wedged
+                        or type(pid) is not int or pid <= 0 or type(ticks) is not int or ticks <= 0):
+                    raise ValueError
+                claimed, started = cron_time(claim), cron_time(start)
+                last = claimed if progress is None else cron_time(progress)
+                if not (claimed <= started <= now and claimed <= last <= now and now-last < 7200):
+                    raise ValueError
+                fields = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[-1].split()
+                if len(fields) < 20 or fields[0] not in (b'R', b'S', b'D', b'I') or int(fields[19]) != ticks:
+                    raise ValueError
+                runs.append((started, job))
+            except ERRORS:
+                valid = False
+    return runs, valid
 
 
 def board(path, now, midnight, roster):
@@ -290,7 +332,14 @@ class Collector:
             raise ValueError
         deadline = time.monotonic()+1.5
         scoped = {p: active_work(self.root, identity, p, deadline) for p in self.profiles}
-        aggregate = active_work(self.root, identity, None, deadline)
+        aggregate, crons = active_work(self.root, identity, None, deadline)
+        wedged = set()
+        for unit in crons:
+            if (not isinstance(unit.get('job_id'), str) or not unit['job_id'].strip()
+                    or type(unit.get('pid')) is not int or unit['pid'] <= 0 or type(unit.get('wedged')) is not bool):
+                raise ValueError
+            if unit['wedged']:
+                wedged.add((unit['job_id'], unit['pid']))
         if self.identity != identity:
             self.idle_since = None
             self.last_stamp = 0.0
@@ -298,7 +347,7 @@ class Collector:
         if stamp.timestamp() < self.last_stamp:
             raise ValueError
         self.last_stamp = stamp.timestamp()
-        return aggregate, scoped
+        return aggregate, scoped, wedged
 
     def sample(self, now, tick):
         wall, mono, deadline = self.last or (0, 0, 0)
@@ -345,22 +394,48 @@ class Collector:
             events.clear()
         until = now+5
         aggregate, scoped = None, {}
+        cron = [0]*len(self.roster)
+        other_cron = 0
+        cron_titles = [None]*len(self.roster)
         try:
-            aggregate, scoped = self.gateway(now)
+            aggregate, scoped, wedged = self.gateway(now)
             until = min(until, self.last_stamp+90)
-            for profile, count in scoped.items():
-                if count:
+            for profile, (count, placeholders) in scoped.items():
+                if count > len(placeholders):
                     work.setdefault(profile, ['gateway', None])
+                directory = self.root if profile == 'default' else self.root/'profiles'/profile
+                try:
+                    runs, valid = cron_runs(directory/'cron'/'executions.db', now, wedged)
+                except ERRORS:
+                    complete = False
+                    continue
+                complete &= valid and len(runs) >= len(placeholders)
+                if runs:
+                    start, job = min(runs)
+                    work.setdefault(profile, ['cron', min(604800, int(now-start))])
+                    if profile in self.roster:
+                        i = self.roster.index(profile)
+                        cron[i] = len(runs)
+                        if self.cfg['show_titles']:
+                            cron_titles[i] = encode_title(self.cfg['cron_names'].get(profile, {}).get(job))
+                    else:
+                        other_cron += len(runs)
+                        if other_cron > 999999:
+                            other_cron = 0
+                            raise ValueError
         except ERRORS:
             complete = False
+        if not complete:
+            cron_titles = [None]*len(self.roster)
         state = ('busy' if aggregate or work else 'idle') if complete else 'unknown'
         rest = ['idle', None] if complete and not aggregate else None
         labels = [None]*len(self.roster)
-        if state == 'busy' and aggregate == sum(scoped.values()):
+        if state == 'busy' and aggregate == sum(count for count, _ in scoped.values()):
             for i, profile in enumerate(self.roster):
                 if titles[profile] and work[profile][0] == 'turn':
                     title, remote = titles[profile]
-                    if not scoped[profile] or (remote and scoped[profile] == 1):
+                    count, placeholders = scoped[profile]
+                    if not count or (remote and count == 1 and not placeholders):
                         labels[i] = title
         self.last = now, tick, until
         if state != 'idle' or notice or (continuous and any(e[0] >= int(wall) for e in events)):
@@ -374,6 +449,7 @@ class Collector:
         self.history.append([int(now), cpu, memory, *rates])
         events.sort(key=lambda e: e[0], reverse=True)
         return dict(state=state, gateway=aggregate, titles=labels, rows=[work.get(p, rest) for p in self.roster],
+                    cron=cron, cron_titles=cron_titles, other_cron=other_cron,
                     until=until, at=now, mode='C' if idle else 'A', today=today, waiting=waiting,
                     notice=notice, events=events[:3], history=list(self.history))
 

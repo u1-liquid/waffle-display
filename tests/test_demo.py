@@ -50,6 +50,13 @@ class Demo(unittest.TestCase):
         self.assertIn('leaf.png', page)
         self.assertNotIn('DP-2', page)
 
+    def test_private_cron_mapping(self):
+        cfg = self.load(show_titles=True, cron_names={'default': {'private-id': 'Private name'}})
+        for mode in (None, 'busy'):
+            page = dashboard.page(cfg, mode)
+            self.assertNotIn('private-id', page)
+            self.assertNotIn('Private name', page)
+
     def test_invalid(self):
         for key, value in [('latitude', True), ('longitude', 181), ('latitude', float('nan')),
                            ('timezone', 'Unknown/Zone'), ('agents', {}), ('agents', {'..': 'Leaf'}),
@@ -57,6 +64,7 @@ class Demo(unittest.TestCase):
                            ('interfaces', ['../dev']), ('boards', ['a', 'a']),
                            ('locale', 'de'), ('brand', '</script>'), ('brand', '  '),
                            ('avatars', []), ('avatars', {'unknown': 'leaf.png'}),
+                           ('cron_names', {'unknown': {}}), ('cron_names', {'default': {'id': 1}}),
                            ('avatars', {'default': '../leaf.png'}), ('avatars', {'default': 'a.svg'}),
                            ('avatars', {'default': 'https://example.org/a.png'}),
                            ('display', 'host:1'), ('display', ':01'), ('display', 1),

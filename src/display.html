@@ -38,7 +38,7 @@ const clock=t=>formatter.format(t*1000).slice(0,5), day=t=>date.format(t*1000);
 function resize(){document.querySelector('section').style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
 resize();addEventListener('resize',resize);
 document.title=cfg.host;
-text('host',cfg.host);text('company',cfg.brand);text('place',cfg.location);text('total',` / ${names.length} agents`);
+text('host',cfg.host);text('company',cfg.brand);text('place',cfg.location);
 text('machine',cfg.host.toUpperCase()+'　/　'+(ja?'過去 10 分':'LAST 10 MIN'));
 $('active').before(ja?'いまの作業　':'Working　');text('memLabel',ja?'メモリ':'Memory');
 const receive=ja?'受信':'RX', send=ja?'送信':'TX';
@@ -93,8 +93,12 @@ function valid(s){
   return s && ['idle','busy','unknown'].includes(s.state) && ['A','C'].includes(s.mode)
     && Number.isFinite(s.at)&&s.at>0&&Number.isFinite(s.until)&&s.until<=s.at+5&&count(s.gateway)
     && count(s.today)&&count(s.waiting)&&Array.isArray(s.rows)&&s.rows.length===names.length
+    && (s.other_cron===undefined||integer(s.other_cron,999999)&&(!s.other_cron||s.mode==='A'&&s.state!=='idle'))
     && (s.notice===null||integer(s.notice,s.at)&&s.at-s.notice<5)
-    && s.rows.every(r=>r===null||Array.isArray(r)&&r.length===2&&(['idle','gateway'].includes(r[0])&&r[1]===null||['turn','task'].includes(r[0])&&integer(r[1],604800)))
+    && Array.isArray(s.cron)&&s.cron.length===names.length&&s.cron.every((n,i)=>integer(n,9999)
+      &&(!n||s.mode==='A'&&s.state!=='idle'&&s.rows[i]&&s.rows[i][0]!=='idle'))
+    && s.rows.every((r,i)=>r===null||Array.isArray(r)&&r.length===2&&(['idle','gateway'].includes(r[0])&&r[1]===null
+      ||(['turn','task'].includes(r[0])||r[0]==='cron'&&s.cron[i]>0)&&integer(r[1],604800)))
     && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&e.length===3&&integer(e[0],s.at)&&(e[1]===null||integer(e[1],names.length-1))&&['claimed','completed'].includes(e[2]))
     && Array.isArray(s.history)&&s.history.length<=301&&s.history.every(p=>Array.isArray(p)&&p.length===5&&integer(p[0],s.at)&&pct(p[1])&&pct(p[2])&&p.slice(3).every(n=>n===null||integer(n,99999999999)));
 }
@@ -163,13 +167,18 @@ function render(now=Date.now()/1000){
   text('date',(ja?`${parts.month} 月 ${parts.day} 日　${parts.weekday}`:day(now))+'　 /　 '+zone);
   text('clock',clock(now));showWeather(now,idle);
   text('active',s?.rows.filter(r=>r&&r[0]!=='idle').length||(s?.rows.every(Boolean)?'0':'—'));
+  const other=s?.other_cron?` · ${ja?'表示外のCRON':'Other CRON'} ×${s.other_cron}`:'';
+  text('total',` / ${names.length} agents${other}`);
   rows.forEach((el,i)=>{
     const r=s?.rows[i],busy=r&&r[0]!=='idle';el.classList.toggle('quiet',!busy);
-    el.children[2].textContent=r?statuses[r[0]]:ja?'待機中':'Unknown';
+    const jobs=s?.cron[i],marker=jobs>1?`CRON ×${jobs}`:'CRON';
+    el.children[2].textContent=!r?(ja?'待機中':'Unknown'):r[0]==='cron'?marker:statuses[r[0]]+(jobs?' + '+marker:'');
     const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
     el.children[3].textContent=t===null?'—':t>=604800?(ja?'7日以上':'7d+'):(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
-    el.children[4].textContent=cfg.show_titles===true&&r?.[0]==='turn'&&s.mode==='A'&&s.state==='busy'
-      &&integer(s.gateway,9999)&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
+    const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
+    const turn=show&&r?.[0]==='turn'&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
+    const job=show&&jobs&&Array.isArray(s.cron_titles)&&s.cron_titles.length===names.length?sessionTitle(s.cron_titles[i]):'';
+    el.children[4].textContent=[turn,job].filter(Boolean).join(' · ');
   });
   const history=s?.history??[],latest=history.at(-1),value=i=>latest?.[i]==null?'—':latest[i]+'%';
   text('cpu',value(1));text('memory',value(2));const rx=rate(latest?.[3]),tx=rate(latest?.[4]);text('rx',rx);text('tx',tx);
