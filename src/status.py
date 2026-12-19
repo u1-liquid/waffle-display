@@ -18,7 +18,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from dashboard import CONFIG, SENSITIVE, load, publish, unique
+from dashboard import CONFIG, load, publish, unique
 
 ERRORS = (ValueError, TypeError, KeyError, OSError, sqlite3.Error, OverflowError, RecursionError)
 NET_DEV = Path('/proc/1/net/dev')
@@ -125,8 +125,7 @@ def encode_title(title):
         return None
     if any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp') and c != '\u200d' for c in title):
         return None
-    normalized = re.sub('[\u200d\ufe00-\ufe0f]', '', unicodedata.normalize('NFKC', title))
-    if not normalized.strip() or re.search(SENSITIVE, normalized, re.I):
+    if not re.sub('[\u200d\ufe00-\ufe0f]', '', title).strip():
         return None
     return base64.b64encode(title[:48].rstrip().encode()).decode('ascii')
 

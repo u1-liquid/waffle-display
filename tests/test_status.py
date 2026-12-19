@@ -47,7 +47,7 @@ class CollectorTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.cfg = dashboard.load(Path('config.example.json'))
+        self.cfg = dashboard.load(dashboard.EXAMPLE)
         self.cfg.update(agents={'default': 'Leaf'}, interfaces=['eth0'])
         self.start = 1800000000
         self.state = self.root/'state.db'
@@ -107,13 +107,19 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(self.sample(74)['state'], 'unknown')
 
     def test_turn_privacy(self):
-        self.sql(self.state, "INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300)")
+        self.sql(self.state, """
+            INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300);
+            UPDATE sessions SET title='認証コード <b>token</b>';
+        """)
         view = self.sample(0)
         self.assertEqual(view['rows'], [['turn', 10]])
         self.assertEqual(view['titles'], [None])
         self.cfg['show_titles'] = True
         self.reader = status.Collector(self.root, self.cfg)
-        self.assertEqual(base64.b64decode(self.sample(2)['titles'][0]), b'Redraw the garden')
+        self.assertEqual(self.sample(2)['titles'], [base64.b64encode('認証コード <b>token</b>'.encode()).decode()])
+        self.sql(self.state, "UPDATE sessions SET profile_name='other'")
+        self.assertEqual(self.sample(3)['titles'], [None])
+        self.sql(self.state, "UPDATE sessions SET profile_name='default'")
         self.sql(self.state, "UPDATE sessions SET source='slack',chat_type='channel',chat_id='room',session_key='agent:main:slack:channel:other'")
         self.assertEqual(self.sample(4)['titles'], [None])
         self.sql(self.state, "UPDATE sessions SET session_key='agent:main:slack:channel:room'")
@@ -158,8 +164,7 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(self.sample(4)['history'][-1][-2:], [None, None])
         self.assertEqual(len(self.sample(10)['history']), 1)
 
-    def test_sensitive(self):
-        for title in ['Review ' + '日'*49 + ' token', 'user@example.invalid', 'ＰＡＳＳＷＯＲＤ',
-                      'api\u200dkey', 'line\nbreak', '<script>', '認証コード', '123-456-7890', 'Basic abcd']:
+    def test_title_limits(self):
+        for title in ['', ' padded', 'line\nbreak', '\u202eabc', '\u200d', '日'*257]:
             self.assertIsNone(status.encode_title(title), title)
-        self.assertEqual(base64.b64decode(status.encode_title('画面の配色を見直す')).decode(), '画面の配色を見直す')
+        self.assertEqual(base64.b64decode(status.encode_title('日'*49+' token')).decode(), '日'*48)

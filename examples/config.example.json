@@ -1,0 +1,12 @@
+{
+  "host": "星空観測所",
+  "location": "東京",
+  "latitude": 35.6812,
+  "longitude": 139.7671,
+  "timezone": "Asia/Tokyo",
+  "agents": {"default": "そら", "editor": "あかり", "research": "こはく", "design": "すみれ", "build": "なぎさ"},
+  "other_profiles": [],
+  "boards": [],
+  "interfaces": ["eth0"],
+  "show_titles": false
+}

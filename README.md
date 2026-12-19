@@ -4,8 +4,8 @@
 
 A local, always-on display for [Hermes Agent](https://github.com/NousResearch/hermes-agent). See who's working, recent claims and completions, today's totals and ten minutes of CPU, memory and physical network throughput. After 60 seconds of confirmed inactivity the display becomes a landscape clock. New work brings the dashboard back on the next sample, without a cooldown.
 
-![Active dashboard with synthetic agents and system graphs](busy.png)
-![Idle clock with synthetic weather at dusk](idle.png)
+![Active dashboard with fictional agents and system graphs](docs/images/busy.png)
+![Idle clock with synthetic Tokyo weather at dusk](docs/images/idle.png)
 
 ## Try it offline
 
@@ -14,11 +14,11 @@ Use Python 3.11+ with SQLite and IANA timezone data, and a recent Chrome or Chro
 ```sh
 git clone https://github.com/u1-liquid/waffle-display.git
 cd waffle-display
-python3 -B dashboard.py busy busy.html
-python3 -B dashboard.py idle idle.html --config config.example.json
+python3 -B src/dashboard.py busy busy.html
+python3 -B src/dashboard.py idle idle.html --config examples/config.example.json
 ```
 
-Open the two generated files directly in your browser. Use new filenames on subsequent runs. The screenshots and demos use a fixed clock, synthetic agents, metrics and weather; neither demo reads local activity or calls a weather service. `display.html` is a template, not the entry point.
+Open the two generated files directly in your browser. Use new filenames on subsequent runs. The example shows fictional agents at 17:42 JST near Tokyo Station. Metrics and weather are synthetic; neither demo reads local activity or calls a weather service. `src/display.html` is a template, not the entry point. Use a Japanese font such as Noto Sans CJK JP (`fonts-noto-cjk` on Debian) for the example labels.
 
 ## Configure
 
@@ -26,7 +26,7 @@ Create a private source copy outside the checkout **before** adding coordinates 
 
 ```sh
 mkdir -m 0700 "$HOME/waffle-settings"
-install -m 0600 config.example.json "$HOME/waffle-settings/config.json"
+install -m 0600 examples/config.example.json "$HOME/waffle-settings/config.json"
 stat -c '%U %a %n' "$HOME/waffle-settings" "$HOME/waffle-settings/config.json"
 ```
 
@@ -34,10 +34,10 @@ Verify your ownership and modes `700` and `600`. Edit the copy and pass its path
 
 Choose an IANA zone supported by **both** Python `zoneinfo` and the display browser's `Intl`. Their timezone data can differ. Open the preview in the target browser: if it says “Unsupported time zone”, update the browser or choose a shared zone appropriate for the location. Regenerate the preview or reinstall the corrected configuration and restart the collector and display. The clock does not fall back to UTC or the host zone.
 
-- `host` and `location` are display labels, not network destinations. Use non-sensitive labels (1–18 letters, digits, spaces, underscores or hyphens). Set `latitude` (−90 to 90), `longitude` (−180 to 180) and `timezone` (IANA, e.g. `Europe/London`) together. The clock, date, daily totals and forecast use that zone. Local phases start at 05:00, 08:00, 16:00 and 19:00, not astronomical sunrise. Rain and snow animate unless reduced motion is requested.
+- `host` and `location` are display labels, not network destinations. Use non-sensitive labels (1–18 letters, digits, spaces, underscores or hyphens). Set `latitude` (−90 to 90), `longitude` (−180 to 180) and `timezone` (IANA, e.g. `Asia/Tokyo`) together. The clock, date, daily totals and forecast use that zone. Local phases start at 05:00, 08:00, 16:00 and 19:00, not astronomical sunrise. Rain and snow animate unless reduced motion is requested.
 - `agents` maps one to five exact gateway profile names to display labels, in row order. `other_profiles` lists additional served profiles that count towards activity without getting a row. Together they must match the running gateway exactly. `boards` lists named boards under `~/.hermes/kanban/boards`; the root `~/.hermes/kanban.db` is always read. Use `[]` for no additional boards.
 - `interfaces` lists physical Linux network devices to sum, e.g. `["eth0"]`. Check `ip -brief link` and `/sys/class/net`; exclude bridges, virtual devices and loopback to avoid double counting. Rates use decimal bytes/s. Missing devices, counter resets and sampling gaps produce dashes, not zeroes.
-- `show_titles` defaults to `false`. Keep it off on shared screens. Enabling it permits up to 48 characters from an unambiguous active turn with matching session metadata. The collector checks the entire title before shortening it and the browser filters it again. Heuristics cannot catch every name or secret. Base64 is not encryption. Use only trusted labels, configuration and local accounts; do not share generated pages containing private labels.
+- `show_titles` defaults to `false`. Keep it off on shared screens. **When enabled, titles appear unredacted, including any personal information or secrets.** The display shows up to 48 characters of the session title only for an unambiguous active turn with matching ownership. It never substitutes message text. Base64 is not encryption. Use only trusted labels, configuration and local accounts; do not share generated pages containing private labels.
 
 ## Dedicated Linux console
 
@@ -49,7 +49,7 @@ The collector expects the Hermes user's `~/.hermes/gateway_state.json`, owner-on
 
 Use a fresh installation. Back up existing files and record the current tty1/getty state first. Stop if these account names or destinations are already in use. Keep a separate working SSH or console session for rollback. Do not take over an occupied tty or a display manager's seat.
 
-1. In `waffle-collector.service` set `User` and `HOME` to the existing Hermes account. Keep `Group=waffle-read`. In `kiosk.py` set `OUTPUTS` to **all** connected XRandR connector names and supported refresh rates in Hz (example: `{'DP-1': 60}`), and verify `BROWSER`, Xorg path and unused `DISPLAY`. Outputs must mirror at 1920×1080, origin 0,0. The supplied unit and launcher require active tty1, seat0. Check `xrandr --query` in a suitable X session beforehand.
+1. In `deploy/waffle-collector.service` set `User` and `HOME` to the existing Hermes account. Keep `Group=waffle-read`. In `src/kiosk.py` set `OUTPUTS` to **all** connected XRandR connector names and supported refresh rates in Hz (example: `{'DP-1': 60}`), and verify `BROWSER`, Xorg path and unused `DISPLAY`. Outputs must mirror at 1920×1080, origin 0,0. The supplied unit and launcher require active tty1, seat0. Check `xrandr --query` in a suitable X session beforehand.
 2. Record `systemctl show getty@tty1.service -p LoadState -p UnitFileState -p ActiveState -p SubState`. Proceed only if loaded, unmasked, nonconflicting and either `inactive/dead` or `active/running` with no logged-in user. Stop on an existing mask (including `masked-runtime`), an unknown state or a conflict. Preserve all existing masks.
 3. From the checkout, replace `hermes` below with the collector account. Use a new `waffle-config` group only for the three readers. Never grant `waffle-read` to weather. Stop on any failed check.
 
@@ -69,7 +69,7 @@ sudo getfacl -p /etc/waffle
 Use `getfacl` from the `acl` package. Stop before copying the configuration if the directory has named or default ACL entries. Otherwise continue:
 
 ```sh
-sudo install -m 0644 dashboard.py display.html status.py weather.py kiosk.py /opt/waffle/
+sudo install -m 0644 src/dashboard.py src/display.html src/status.py src/weather.py src/kiosk.py /opt/waffle/
 sudo install -o root -g waffle-config -m 0640 "$HOME/waffle-settings/config.json" /etc/waffle/config.json
 sudo stat -c '%U:%G %a %n' /etc/waffle /etc/waffle/config.json
 sudo getfacl -p /etc/waffle/config.json
@@ -82,8 +82,8 @@ sudo -u waffle-weather test -r /etc/waffle/config.json
 Verify `root:waffle-config` with modes `750` and `640`, only the three members above, and no extra ACL grants. Recheck after edits. Install the units and record whether this installation successfully added the mask:
 
 ```sh
-sudo install -m 0644 waffle-display.pam /etc/pam.d/waffle-display
-sudo install -m 0644 waffle-collector.service waffle-display.service waffle-weather.service waffle-weather.timer /etc/systemd/system/
+sudo install -m 0644 deploy/waffle-display.pam /etc/pam.d/waffle-display
+sudo install -m 0644 deploy/waffle-collector.service deploy/waffle-display.service deploy/waffle-weather.service deploy/waffle-weather.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl mask --now getty@tty1.service
 sudo chvt 1
@@ -127,9 +127,9 @@ Repeat the `systemctl show` check and compare with the recorded state. Restore b
 ## Test locally
 
 ```sh
-python3 -B -m unittest -v test_demo test_status test_feeds
-CHROME=google-chrome python3 -B -m unittest -v test_browser
-systemd-analyze verify --generators=no --man=no waffle-collector.service waffle-display.service waffle-weather.service waffle-weather.timer
+python3 -B -m unittest -v tests.test_demo tests.test_status tests.test_feeds
+CHROME=google-chrome python3 -B -m unittest discover -v
+systemd-analyze verify --generators=no --man=no deploy/waffle-collector.service deploy/waffle-display.service deploy/waffle-weather.service deploy/waffle-weather.timer
 ```
 
 Set `CHROME` to a sandboxed Chrome executable that can read and write a fresh temporary directory. Tests use synthetic SQLite, socket and HTTPS inputs and disposable browser profiles. They do not exercise a physical seat or prove compatibility with a particular live Hermes installation.

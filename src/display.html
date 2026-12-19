@@ -139,7 +139,6 @@ function valid(s){
     && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&e.length===3&&integer(e[0],s.at)&&(e[1]===null||integer(e[1],names.length-1))&&['claimed','completed'].includes(e[2]))
     && Array.isArray(s.history)&&s.history.length<=301&&s.history.every(p=>Array.isArray(p)&&p.length===5&&integer(p[0],s.at)&&pct(p[1])&&pct(p[2])&&p.slice(3).every(n=>n===null||integer(n,99999999999)));
 }
-const sensitive=new RegExp(cfg.sensitive,'iu');
 function sessionTitle(encoded){
   if(typeof encoded!=='string'||encoded.length>256||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return '';
   try{
@@ -147,8 +146,7 @@ function sessionTitle(encoded){
     if(btoa(raw)!==encoded) return '';
     const title=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Uint8Array.from(raw,c=>c.charCodeAt(0)));
     if([...title].length>48||title.trim()!==title||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(title.replaceAll('\u200d',''))) return '';
-    const normalized=title.normalize('NFKC').replace(/[\u200d\ufe00-\ufe0f]/gu,'');
-    return !normalized.trim()||sensitive.test(normalized)?'':title;
+    return title.replace(/[\u200d\ufe00-\ufe0f]/gu,'').trim()?title:'';
   }catch{return '';}
 }
 function rate(n){

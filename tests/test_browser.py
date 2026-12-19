@@ -7,18 +7,20 @@ import unittest
 
 import dashboard
 import kiosk
+import status
 
 
 class Browser(unittest.TestCase):
     def setUp(self):
-        self.cfg = dashboard.load(Path('config.example.json'))
+        self.cfg = dashboard.load(dashboard.EXAMPLE)
 
-    def render(self, mode, check='', *, unsupported=False):
+    def render(self, mode, check='', *, unsupported=False, view=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).absolute()
             page = root / 'screen.html'
             if mode is None:
-                view = dashboard.demo(self.cfg, 'idle')
+                if view is None:
+                    view = dashboard.demo(self.cfg, 'idle')
                 dashboard.publish(root/'state', self.cfg, view)
                 dashboard.publish(root/'weather', self.cfg, [view['at'], 12, 89, 61, 15, 10, 80])
                 kiosk.bridge(self.cfg, root/'state', root/'weather', root/'feeds.css')
@@ -26,7 +28,7 @@ class Browser(unittest.TestCase):
             html = dashboard.page(self.cfg, mode)
             if unsupported:
                 # Exercise a missing browser zone even once newer browsers support it.
-                html = html.replace('Europe/London', 'Test/Unsupported')
+                html = html.replace(self.cfg['timezone'], 'Test/Unsupported')
             page.write_text(html.replace('</script>', check+'\n</script>'))
             profile = root/'profile'
             profile.mkdir(mode=0o700)
@@ -82,13 +84,20 @@ class Browser(unittest.TestCase):
         for text in ['data-mode="A"', '>Studio<', '>Leaf<', '17:42:00 Pacific/Auckland', '>04:12<']:
             self.assertIn(text, dom)
 
+    def test_title_as_plain_text(self):
+        self.cfg['show_titles'] = True
+        view = dashboard.demo(self.cfg, 'busy')
+        view['titles'][0] = status.encode_title('認証コード <b>token</b>')
+        dom = self.render(None, view=view)
+        self.assertIn('>認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
+
     def test_titles_and_expiry(self):
         self.cfg['show_titles'] = True
         dom = self.render('busy', '''
           const at=snapshot.at;
           snapshot.titles[0]=btoa('Garden plan');render(at);
           document.body.dataset.safe=rows[0].lastChild.textContent;
-          snapshot.titles[0]=btoa('token');render(at);
+          snapshot.titles[0]=btoa('line\\nbreak');render(at);
           document.body.dataset.hidden=rows[0].lastChild.textContent;
           snapshot.titles[0]=btoa('Garden plan');render(at+5);
           document.body.dataset.expired=rows[0].lastChild.textContent;
@@ -128,5 +137,6 @@ class Browser(unittest.TestCase):
 
     def test_idle(self):
         dom = self.render('idle')
-        for text in ['data-mode="C"', 'data-scene="dusk"', '>London<', '>17:42<', 'data-sky="part"']:
+        for text in ['data-mode="C"', 'data-scene="dusk"', '>東京<', '>17:42<', 'data-sky="part"',
+                     '12 May 2026　 /　 Asia/Tokyo', '17:40 Asia/Tokyo', '>18.5°C<']:
             self.assertIn(text, dom)

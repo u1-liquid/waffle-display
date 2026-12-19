@@ -18,7 +18,7 @@ class Feeds(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.path = self.root/'source.json'
-        self.cfg = dashboard.load(Path('config.example.json'))
+        self.cfg = dashboard.load(dashboard.EXAMPLE)
         self.cfg.update(timezone='Pacific/Auckland', latitude=-36.85, longitude=174.76)
         self.now = int(datetime(2026, 7, 1, 1, 5, tzinfo=ZoneInfo('Pacific/Auckland')).timestamp())
         self.data = dict(timezone='Pacific/Auckland', utc_offset_seconds=43200,

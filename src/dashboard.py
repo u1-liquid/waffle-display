@@ -11,18 +11,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = Path(__file__).resolve().parent
+EXAMPLE = HERE.parent / 'examples' / 'config.example.json'
 CONFIG = Path('/etc/waffle/config.json')
-SENSITIVE = (
-    r'@|[<>]|://|www\.|(?:https?|file|mailto|data|javascript):|[a-z0-9-]+\.[a-z]{2,}(?![a-z])|'
-    r'(?:[0-9][ ().+-]*){9}|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|〒|[0-9]{3}-[0-9]{4}|'
-    r'password|passwd|passphrase|secret|token|credential|bearer|authorization|cookie|private[ _-]?key|api[ _-]?key|'
-    r'(?:認証|ログイン|ワンタイム|確認)\s*コード|(?:pass|log[ _-]?in|one[ _-]?time|verification|auth)[ _-]?code|'
-    r'basic\s+[a-z0-9+/]{2}[a-z0-9+/=]{2}|(?:pin|otp)\s*[0-9]|(?:pwd|key|auth|pin|otp|鍵)\s*[:=]|'
-    r'(?:^|[^a-z0-9])sk-|xox[a-z]-|gh[pousr]_|github_pat_|AKIA|AIza|eyJ[\w-]+\.|[a-z0-9_/-]{32,}|'
-    r'[0-9]+丁目|[0-9]+番地|[都道府県][一-龯]{1,8}[市区郡]|'
-    r'秘密|認証情報|暗証|パスワード|トークン|個人情報|氏名|住所|電話番号|連絡先|生年月日|マイナンバー|家族|通院|'
-    r'[一-龯]{1,5}(?:さん|様|太郎|花子)|(?:^|[^a-z])dm(?![a-z])'
-)
 
 
 def revision(cfg):
@@ -97,7 +87,6 @@ def demo(cfg, mode):
 def page(cfg, mode=None):
     data = {k: cfg[k] for k in ('host', 'location', 'timezone', 'show_titles')}
     data['names'] = list(cfg['agents'].values())
-    data['sensitive'] = SENSITIVE
     data['demo'] = demo(cfg, mode) if mode else None
     template = (HERE / 'display.html').read_text(encoding='utf-8')
     return template.replace('/*SETTINGS*/', json.dumps(data).replace('<', r'\u003c'))
@@ -107,7 +96,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['busy', 'idle'])
     parser.add_argument('output', type=Path)
-    parser.add_argument('--config', type=Path, default=HERE / 'config.example.json')
+    parser.add_argument('--config', type=Path, default=EXAMPLE)
     args = parser.parse_args()
     try:
         html = page(load(args.config), args.mode)

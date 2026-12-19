@@ -12,7 +12,7 @@ class Demo(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'settings.json'
-        self.settings = json.loads(Path('config.example.json').read_text())
+        self.settings = json.loads(dashboard.EXAMPLE.read_text(encoding='utf-8'))
 
     def load(self, **changes):
         self.path.write_text(json.dumps(self.settings | changes))
