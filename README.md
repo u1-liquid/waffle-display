@@ -51,7 +51,15 @@ While jobs run under `other_profiles`, the heading shows their combined count (e
 
 The collector reads `cron/executions.db` under each profile home, including `other_profiles`. A home without cron history needs no ledger. Only started, unfinished `running` attempts with a matching live Linux process and less than two hours since the last progress update (or claim if no update) count. Claims and finished jobs do not count. An unreadable ledger, uncertain process identity, stalled run or unresolved handoff prevents confirmed idle. Gateway counts can overlap the roster; do not add them together.
 
-To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garden report"}}` to your private JSON configuration. Replace the example keys with the exact `agents` profile and job ID. Only enable `show_titles` on a private screen: it also enables eligible turn titles. The oldest running job gets up to 48 characters of plain text. Missing or invalid names stay blank. The browser receives neither the mapping nor job IDs. Waffle never uses `jobs.json`, prompts, output or cron session titles as names.
+To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garden report"}}` to your private JSON configuration. Use the exact profile from `agents` or `other_profiles` and the job ID. With `show_titles` enabled, each roster row shows the name of its oldest running job. Names for `other_profiles` appear only in recent activity, never in the combined count. The browser receives neither the mapping nor job IDs. Waffle never uses `jobs.json`, prompts, output or cron session titles as names.
+
+### Recent activity
+
+The panel shows the three newest events in the past 24 hours: Kanban claims and completions, plus actual `CRON` starts, completions and failures. At the same instant, endings come first. A scheduled time or claim alone is not a cron start. Cron history does not wake Ambient, trigger a completion notice or change Kanban totals.
+
+Kanban uses the event's exact task and run, not the current assignee. Cron uses the profile that owns the ledger. Roster members use their `agents` names. For a profile in `other_profiles`, optionally add `"activity_aliases": {"helper": "Garden team"}` to the private configuration. Use only nonblank labels of 1–18 letters, digits, spaces, underscores or hyphens. Aliases are visible even with titles off. Without an alias the label is `Other member`; an unresolved owner appears as `Agent`.
+
+**On a private screen only**, `show_titles: true` also displays the matching task's current title or the configured cron name, up to 48 plain-text characters. Long lines are shortened to fit. With titles off (default), or without a valid title or mapping, only the time, owner, action and applicable `CRON` marker appear.
 
 ## Dedicated Linux console
 

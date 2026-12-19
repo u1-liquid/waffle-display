@@ -284,6 +284,80 @@ class Browser(unittest.TestCase):
                 expired = '☕ 情報待ち' if locale == 'ja' else fallback
                 self.assertIn(f'data-after="{expired}:|{unavailable}|A"', body)
 
+    def test_recent_activity_from_ledgers(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        self.cfg.update(other_profiles=['outside'], activity_aliases={'outside': 'Helper'})
+        source.cfg = self.cfg
+        source.gateway['served_profiles'] = [*self.cfg['agents'], 'outside']
+        for profile in source.gateway['served_profiles'][1:]:
+            home = source.root/'profiles'/profile
+            home.mkdir(parents=True)
+            source.sql(home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        source.reader = status.Collector(source.root, self.cfg)
+        source.sql(source.board, '''
+            ALTER TABLE tasks ADD COLUMN title;
+            INSERT INTO tasks(id,status,assignee) VALUES('private-task','ready','editor');
+            INSERT INTO task_runs VALUES(1,'private-task','default','done',1800000000,1800000001);
+            INSERT INTO task_events VALUES('private-task',1,'claimed',1800000000);
+        ''')
+        ledger = source.root/'profiles'/'outside'/'cron'/'executions.db'
+        ledger.parent.mkdir()
+        source.sql(ledger, '''
+            CREATE TABLE executions(job_id,status,pid,process_started_at,claimed_at,started_at,
+                                    progress_at,finished_at,handoff_pending,error);
+            INSERT INTO executions VALUES('private-one','completed',NULL,NULL,NULL,'2027-01-15T16:59:00+09:00',
+                                          NULL,'2027-01-15T17:00:01+09:00',0,NULL),
+                                         ('private-two','failed',NULL,NULL,NULL,'2027-01-15T16:59:00+09:00',
+                                          NULL,'2027-01-15T17:00:02+09:00',0,'private-error');
+        ''')
+        for locale, actions, long in [('en', ['failed', 'completed', 'claimed'], 'W'*50),
+                                      ('ja', ['失敗', '完了', '作業を受領'], '庭'*50)]:
+            with self.subTest(locale=locale):
+                self.cfg.update(locale=locale, show_titles=True,
+                                cron_names={'outside': {'private-one': 'A'+long, 'private-two': 'B'+long}})
+                source.sql(source.board, f"UPDATE tasks SET title='<b>{long}'")
+                view = source.sample(4)
+                self.assertNotIn('private-', json.dumps(view))
+                self.assertNotIn('outside', json.dumps(view))
+                dom = self.render(None, '''
+                  window.addEventListener('load',()=>{
+                    const panel=document.querySelector('aside'),rect=e=>e.getBoundingClientRect();
+                    const screen=rect(document.querySelector('section'));
+                    document.body.dataset.fit=screen.width===1920 && screen.height===1080 &&
+                      panel.scrollHeight<=panel.clientHeight &&
+                      rect(panel).bottom<=rect(document.querySelector('footer')).top &&
+                      [...$('events').children].every(p=>{
+                        const w=p.querySelector('.work'),line=p.firstChild;
+                        return line.scrollWidth<=line.clientWidth && w.clientWidth>300 &&
+                          w.scrollWidth>w.clientWidth && getComputedStyle(w).textOverflow==='ellipsis' &&
+                          rect(w).bottom<=rect(panel).bottom && rect(w).top>=rect(line).bottom;
+                      });
+                  });
+                ''', view=view, window='1920,1280')
+                self.assertIn('data-fit="true"', dom.partition('<section')[0])
+                entries = dom.partition('id="events">')[2].partition('</aside>')[0].split('<p>')[1:]
+                self.assertEqual(len(entries), 3)
+                for i, (owner, title) in enumerate([('Helper', 'B'), ('Helper', 'A'), ('そら', '&lt;b&gt;')]):
+                    self.assertIn('17:00', entries[i])
+                    self.assertEqual('>CRON<' in entries[i], i < 2)
+                    self.assertIn(f'>{owner}<', entries[i])
+                    self.assertIn(f'>{actions[i]}<', entries[i])
+                    self.assertIn(f'class="work">{title}{long[:45]}', entries[i])
+                self.cfg['show_titles'] = False
+                hidden = self.render(None, view=view)
+                self.assertNotIn('class="work"', hidden)
+                self.assertIn('>Helper<', hidden)
+                self.cfg['activity_aliases'] = {}
+                anonymous = source.sample(6)
+                self.assertTrue(all(len(event) == 3 for event in anonymous['events']))
+                self.assertIn('>他のメンバー<' if locale == 'ja' else '>Other member<',
+                              self.render(None, view=anonymous))
+                self.cfg['activity_aliases'] = {'outside': 'Helper'}
+
     def test_other_cron_summary(self):
         for locale, label in [('en', 'Other CRON'), ('ja', '表示外のCRON')]:
             with self.subTest(locale=locale):

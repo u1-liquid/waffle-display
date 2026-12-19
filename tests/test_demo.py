@@ -51,11 +51,17 @@ class Demo(unittest.TestCase):
         self.assertNotIn('DP-2', page)
 
     def test_private_cron_mapping(self):
-        cfg = self.load(show_titles=True, cron_names={'default': {'private-id': 'Private name'}})
+        cfg = self.load(show_titles=True, other_profiles=['hidden'], activity_aliases={'hidden': 'Helper'},
+                        cron_names={'hidden': {'private-id': 'Private name'}})
         for mode in (None, 'busy'):
             page = dashboard.page(cfg, mode)
             self.assertNotIn('private-id', page)
             self.assertNotIn('Private name', page)
+            self.assertNotIn('Helper', page)
+        for aliases in [[], {'default': 'Leaf'}, {'unknown': 'Leaf'}, {'hidden': ' '},
+                        {'hidden': '<i>'}, {'hidden': 1}, {'hidden': 'x'*19}]:
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                self.load(other_profiles=['hidden'], activity_aliases=aliases)
 
     def test_invalid(self):
         for key, value in [('latitude', True), ('longitude', 181), ('latitude', float('nan')),

@@ -124,6 +124,11 @@ const glyphs={cloud,part:cloud+'M45 8a10 10 0 0 1 13 13',fog:'M10 20H48M16 32H55
   moon:'M41 7A26 26 0 1 0 57 44A27 27 0 0 1 41 7Z'};
 const integer=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
 const count=v=>v===null||integer(v,999999),pct=v=>v===null||integer(v,100);
+const eventKinds=['claimed','completed','cron_started','cron_completed','cron_failed'];
+const validAlias=v=>typeof v==='string'&&v.trim().length>0&&/^[\p{L}\p{N}_ -]{1,18}$/u.test(v);
+const validOwner=v=>v===null||v===-1||integer(v,names.length-1)||validAlias(v);
+const eventActions=ja?{claimed:'作業を受領',completed:'作業を完了',cron_started:'開始',cron_completed:'完了',cron_failed:'失敗'}
+  :{claimed:'claimed',completed:'completed',cron_started:'started',cron_completed:'completed',cron_failed:'failed'};
 function valid(s){
   return s && ['idle','busy','unknown'].includes(s.state) && ['A','C'].includes(s.mode)
     && Number.isFinite(s.at)&&s.at>0&&Number.isFinite(s.until)&&s.until<=s.at+5&&count(s.gateway)
@@ -134,7 +139,9 @@ function valid(s){
       &&(!n||s.mode==='A'&&s.state!=='idle'&&s.rows[i]&&s.rows[i][0]!=='idle'))
     && s.rows.every((r,i)=>r===null||Array.isArray(r)&&r.length===2&&(['idle','gateway'].includes(r[0])&&r[1]===null
       ||(['turn','task'].includes(r[0])||r[0]==='cron'&&s.cron[i]>0)&&integer(r[1],604800)))
-    && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&e.length===3&&integer(e[0],s.at)&&(e[1]===null||integer(e[1],names.length-1))&&['claimed','completed'].includes(e[2]))
+    && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&(e.length===3||e.length===4)
+      &&integer(e[0],s.at)&&validOwner(e[1])&&eventKinds.includes(e[2])
+      &&(e.length===3||e[3]===null||typeof e[3]==='string'&&e[3].length<=256))
     && Array.isArray(s.history)&&s.history.length<=301&&s.history.every(p=>Array.isArray(p)&&p.length===5&&integer(p[0],s.at)&&pct(p[1])&&pct(p[2])&&p.slice(3).every(n=>n===null||integer(n,99999999999)));
 }
 function sessionTitle(encoded){
@@ -230,10 +237,30 @@ function render(now=Date.now()/1000){
   chart(cpu,history,1,'#babaff',now);chart(mem,history,2,'#9cdacf',now);
   chart(net,history,3,'#86ceff',now,scale);chart(net,history,4,'#ffbe89',now,scale);
   const list=$('events');list.replaceChildren();
-  for(const [when,who,kind] of s?.events??[]){
-    const p=document.createElement('p'),time=document.createElement('small');
+  for(const event of s?.events??[]){
+    const [when,who,kind]=event;
+    const p=document.createElement('p'),line=document.createElement('span'),time=document.createElement('small');
+    line.className='ev';
     time.textContent=(day(now)===day(when)?'':ja?'昨日 ':'Prev ')+clock(when);
-    p.append(time,ja?(names[who]??'担当不明')+'　'+(kind==='claimed'?'作業を受領':'作業を完了'):`${names[who]??'Agent'} ${kind}`);
+    line.append(time);
+    if(kind.startsWith('cron_')){
+      const tag=document.createElement('b');
+      tag.className='tag';tag.textContent='CRON';
+      line.append(tag);
+    }
+    const owner=document.createElement('span'),action=document.createElement('span');
+    owner.className='who';
+    owner.textContent=who===null?(ja?'担当不明':'Agent'):who===-1?(ja?'他のメンバー':'Other member'):typeof who==='string'?who:names[who];
+    action.className=kind==='cron_failed'?'act failed':'act';
+    action.textContent=eventActions[kind];
+    line.append(owner,action);
+    p.append(line);
+    const work=cfg.show_titles===true&&event.length===4?sessionTitle(event[3]):'';
+    if(work){
+      const sub=document.createElement('span');
+      sub.className='work';sub.textContent=work;
+      p.append(sub);
+    }
     list.append(p);
   }
   if(!list.childElementCount) list.textContent='—';

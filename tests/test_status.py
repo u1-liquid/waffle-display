@@ -183,6 +183,8 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(view['other_cron'], 1)
         self.assertNotIn('extra', json.dumps(view))
         self.assertNotIn('private-id', json.dumps(view))
+        self.cfg.update(show_titles=True, cron_names={'extra': {'private-id': 'Garden'}})
+        self.assertEqual(self.sample(1)['events'], [[self.start, -1, 'cron_started', 'R2FyZGVu']])
         self.cron()
         self.sql(path, 'INSERT INTO executions SELECT * FROM executions')
         placeholder = {'kind': 'cron', 'job_id': '?', 'pid': 23}
@@ -192,6 +194,8 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(view['cron'], [1])
         self.assertEqual(view['other_cron'], 2)
         self.assertEqual(view['gateway'], 1)
+        self.assertEqual(view['cron_titles'], [None])
+        self.assertEqual(len(view['rows']), 1)
         self.work.side_effect = None
         self.sql(path, "UPDATE executions SET status='completed'")
         view = self.sample(4)
@@ -308,3 +312,96 @@ class CollectorTest(unittest.TestCase):
         for title in ['', ' padded', 'line\nbreak', '\u202eabc', '\u200d', '日'*257]:
             self.assertIsNone(status.encode_title(title), title)
         self.assertEqual(base64.b64decode(status.encode_title('日'*49+' token')).decode(), '日'*48)
+
+    def test_other_profile_kanban_event_resolution(self):
+        home = self.root/'profiles'/'extra'
+        home.mkdir(parents=True)
+        self.sql(home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        self.cfg['other_profiles'] = ['extra']
+        self.gateway['served_profiles'].append('extra')
+        self.reader = status.Collector(self.root, self.cfg)
+        self.sql(self.board, '''
+            INSERT INTO tasks VALUES('t-extra','default','done',1,NULL,NULL,1800000001);
+            INSERT INTO task_runs VALUES(1,'t-extra','extra','done',1799999990,1800000001);
+            INSERT INTO task_events VALUES('t-extra',1,'claimed',1799999990);
+            INSERT INTO task_events VALUES('t-extra',1,'completed',1800000001);
+        ''')
+        view = self.sample(2)
+        self.assertEqual(view['events'], [[1800000001, -1, 'completed'], [1799999990, -1, 'claimed']])
+        self.assertNotIn('extra', json.dumps(view))
+        self.cfg['activity_aliases'] = {'extra': 'Helper'}
+        self.reader = status.Collector(self.root, self.cfg)
+        view = self.sample(4)
+        self.assertEqual(view['events'], [[1800000001, 'Helper', 'completed'], [1799999990, 'Helper', 'claimed']])
+        self.assertNotIn('extra', json.dumps(view))
+
+    def test_cron_history_in_recent_activity(self):
+        path = self.root/'cron'/'executions.db'
+        path.parent.mkdir()
+        self.sql(path, '''
+            CREATE TABLE executions(job_id TEXT, status TEXT, pid INTEGER, process_started_at INTEGER,
+                claimed_at TEXT, started_at TEXT, progress_at TEXT, finished_at TEXT, handoff_pending INTEGER);
+            INSERT INTO executions VALUES('job-ok','completed',42,123,
+                '2027-01-15T16:59:50+09:00','2027-01-15T16:59:55+09:00',NULL,'2027-01-15T17:00:01+09:00',0);
+        ''')
+        view = self.sample(2)
+        self.assertEqual(view['events'], [
+            [1800000001, 0, 'cron_completed'],
+            [1799999995, 0, 'cron_started'],
+        ])
+        self.assertNotIn('job-ok', json.dumps(view))
+
+    def test_terminal_history_does_not_wake_ambient(self):
+        for offset in range(0, 62, 2):
+            view = self.sample(offset)
+        self.assertEqual(view['mode'], 'C')
+        path = self.cron()
+        self.sql(path, "UPDATE executions SET status='failed',finished_at='2027-01-15T08:01:01Z'")
+        view = self.sample(62)
+        self.assertEqual(view['events'][0], [1800000061, 0, 'cron_failed'])
+        self.assertEqual((view['mode'], view['notice'], view['today']), ('C', None, 0))
+
+    def test_invalid_history_preserves_live_work(self):
+        path = self.cron()
+        self.sql(path, '''
+            INSERT INTO executions(job_id,status,started_at,finished_at,handoff_pending) VALUES
+                ('plan','claimed',NULL,NULL,0), ('bad','completed','bad','2027-01-15T08:00:01Z',0),
+                ('future','completed','2027-01-15T08:01:00Z',NULL,0),
+                ('naive','failed',NULL,'2027-01-15T08:00:01',0),
+                ('old','completed','2027-01-14T08:00:00Z','2027-01-14T08:00:01Z',0),
+                ('pending','failed',NULL,'2027-01-15T08:00:01Z',1);
+        ''')
+        self.assertEqual(self.sample(2)['events'], [[1800000000, 0, 'cron_started']])
+        self.sql(path, """INSERT INTO executions(job_id,status,started_at,handoff_pending)
+                          VALUES(CAST(x'ff' AS TEXT),'completed','2027-01-15T08:00:01Z',0)""")
+        view = self.sample(4)
+        self.assertEqual((view['state'], view['rows'], view['cron']), ('busy', [['cron', 4]], [1]))
+
+    def test_simultaneous_tasks_and_jobs(self):
+        path = self.cron()
+        self.sql(path, '''
+            UPDATE executions SET status='completed',finished_at='2027-01-15T17:00:00.123456+09:00';
+            INSERT INTO executions(job_id,status,finished_at,handoff_pending)
+                VALUES('second','failed','2027-01-15T08:00:00.123455Z',0);
+        ''')
+        self.sql(self.board, '''
+            ALTER TABLE tasks ADD COLUMN title;
+            INSERT INTO tasks(id,assignee,status,title) VALUES('b','default','ready','Beta'),('a','default','ready','Alpha');
+            INSERT INTO task_runs VALUES(2,'a','default','done',1799999999,1800000001);
+            INSERT INTO task_events VALUES('b',2,'claimed',1800000000.123456),('a',2,'claimed',1800000000.123456);
+        ''')
+        self.cfg['cron_names'] = {'default': {'private-id': 'First', 'second': 'Second'}}
+        self.assertEqual(self.sample(2)['events'], [[self.start, 0, 'cron_completed'],
+                         [self.start, 0, 'claimed'], [self.start, None, 'claimed']])
+        self.cfg['show_titles'] = True
+        view = self.sample(4)
+        self.assertEqual([base64.b64decode(e[3]) for e in view['events']], [b'First', b'Alpha', b'Beta'])
+        self.sql(path, "UPDATE executions SET finished_at='2027-01-15T08:00:00.123456Z'")
+        self.assertEqual([base64.b64decode(e[3]) for e in self.sample(6)['events']],
+                         [b'First', b'Second', b'Alpha'])
+        self.sql(self.board, "UPDATE tasks SET title=CAST(x'ff' AS TEXT)")
+        self.cfg['cron_names'] = {'default': {'private-id': 'bad\nname'}}
+        view = self.sample(8)
+        self.assertEqual(view['waiting'], 2)
+        self.assertEqual(view['events'], [[self.start, 0, 'cron_completed'],
+                         [self.start, 0, 'cron_failed'], [self.start, 0, 'claimed']])

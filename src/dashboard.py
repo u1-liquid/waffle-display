@@ -43,7 +43,7 @@ def load(path):
     keys = {'host', 'location', 'latitude', 'longitude', 'timezone', 'agents',
             'other_profiles', 'boards', 'interfaces', 'show_titles'}
     defaults: dict = dict(locale='en', brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60},
-                          cron_names={})
+                          cron_names={}, activity_aliases={})
     if (not isinstance(cfg, dict) or cfg.keys() - defaults.keys() != keys
             or type(cfg['show_titles']) is not bool):
         raise ValueError('settings')
@@ -79,16 +79,20 @@ def load(path):
     if set(agents).intersection(cfg['other_profiles']):
         raise ValueError('duplicate profile')
     names = cfg['cron_names']
-    if not isinstance(names, dict) or not names.keys() <= agents.keys() or any(
+    profiles = agents.keys() | set(cfg['other_profiles'])
+    if not isinstance(names, dict) or not names.keys() <= profiles or any(
             not isinstance(jobs, dict) or any(not job.strip() or not isinstance(name, str)
                                               for job, name in jobs.items()) for jobs in names.values()):
         raise ValueError('cron_names')
+    aliases = cfg['activity_aliases']
+    if not isinstance(aliases, dict) or not aliases.keys() <= set(cfg['other_profiles']):
+        raise ValueError('activity_aliases')
     avatars = cfg['avatars']
     if not isinstance(avatars, dict) or not avatars.keys() <= agents.keys() or any(
             not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.png', name)
             for name in avatars.values()):
         raise ValueError('avatars')
-    for label in [cfg['host'], cfg['location'], *agents.values()]:
+    for label in [cfg['host'], cfg['location'], *agents.values(), *aliases.values()]:
         if not isinstance(label, str) or not re.fullmatch(r'[\w -]{1,18}', label) or not label.strip():
             raise ValueError('label')
     return cfg

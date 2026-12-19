@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import dashboard
 import kiosk
+import status
 import weather
 
 
@@ -65,6 +66,15 @@ class Feeds(unittest.TestCase):
         self.path.unlink()
         self.path.symlink_to(status)
         self.assertEqual(read(), [None, None])
+
+    def test_full_activity_feed_fits_bridge(self):
+        view = dashboard.demo(self.cfg, 'busy')
+        title = status.encode_title('🌳'*48)
+        view.update(titles=[title]*5, cron_titles=[title]*5,
+                    events=[[self.now, '林'*18, 'cron_completed', title]]*3,
+                    history=[[self.now-i, 100, 100, 99999999999, 99999999999] for i in range(301)])
+        dashboard.publish(self.path, self.cfg, view)
+        self.assertEqual(kiosk.read_feed(self.path, dashboard.revision(self.cfg), 24576), view)
 
     @patch('kiosk.subprocess.run')
     @patch('kiosk.subprocess.check_output')
