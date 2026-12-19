@@ -1,0 +1,139 @@
+# waffle-display
+
+[English](README.md)
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) の稼働状況を専用モニターに表示します。作業中のエージェント、直近の着手と完了、本日の完了数、待ち件数、過去10分の CPU・メモリ・物理回線の送受信量が分かります。待機状態を60秒間確認すると風景と時計に切り替わり、作業を検出すると次のサンプルで作業画面に戻ります。
+
+![合成データによる作業画面](busy.png)
+![夕方の時計と合成データによる天気](idle.png)
+
+## オフラインで試す
+
+SQLite と IANA タイムゾーンデータを使える Python 3.11 以上、最近の Chrome または Chromium が必要です。デモに pip パッケージ、サーバー、アカウント、Hermes、API キーは不要です。
+
+```sh
+git clone https://github.com/u1-liquid/waffle-display.git
+cd waffle-display
+python3 -B dashboard.py busy busy.html
+python3 -B dashboard.py idle idle.html --config config.example.json
+```
+
+生成した2ファイルをブラウザーで直接開きます。再実行時は別の出力名を指定してください。画像とデモは固定時刻と合成データを使い、実際の稼働状況や天気にはアクセスしません。`display.html` はテンプレートです。
+
+## 設定
+
+座標やプロファイル名を入力する前に、リポジトリ外の自分のホームに専用ディレクトリを新規作成します。失敗したら中止してください。エディターのバックアップやプレビューもここに保存します。
+
+```sh
+mkdir -m 0700 "$HOME/waffle-settings"
+install -m 0600 config.example.json "$HOME/waffle-settings/config.json"
+stat -c '%U %a %n' "$HOME/waffle-settings" "$HOME/waffle-settings/config.json"
+```
+
+所有者が自分で、権限が順に `700`、`600` であることを確認します。コピーを編集して `--config` で渡すと表示名を確認できます。全項目が必須です。未知のキーや重複キーは拒否します。
+
+IANA 名は Python の `zoneinfo` と表示ブラウザーの `Intl` が両方とも対応するものを選びます。両者の時間帯データは異なることがあります。実際のブラウザーでプレビューを開き、「Unsupported time zone」と出たらブラウザーを更新するか、その地域に適した共通の時間帯を指定してください。デモは再生成し、導入済みなら設定を再配置して収集と表示を再起動します。UTC や端末の時間帯に自動で切り替えることはありません。
+
+- `host` と `location` は接続先ではなく表示名です。個人情報を避け、英数字・日本語の文字・空白・ハイフン・下線などで1〜18文字にします。`latitude`（緯度 −90〜90）、`longitude`（経度 −180〜180）、`timezone`（IANA 名、例 `Europe/London`）は同じ地域に合わせます。時計・日付・日次集計・天気は同じ時間帯を使います。朝・昼・夕・夜の切替は現地の5時・8時・16時・19時で、日の出や日没とは連動しません。動きを減らす設定でなければ雨や雪が動きます。
+- `agents` はゲートウェイの正確なプロファイル名と表示名の対応を、表示順に1〜5件指定します。行には出さず稼働判定に含めるものは `other_profiles` に列挙し、両方の合計をゲートウェイの対象と一致させます。`boards` は `~/.hermes/kanban/boards` 配下のボード名です。`~/.hermes/kanban.db` は常に読みます。追加がなければ `[]` です。
+- `interfaces` には `ip -brief link` や `/sys/class/net` で確認した物理回線名を指定します（例 `["eth0"]`）。二重集計を避けるため仮想回線・ブリッジ・ループバックは含めません。速度は十進のバイト毎秒です。回線の欠落、カウンターのリセット、取得間隔の乱れはゼロではなく横線で示します。
+- `show_titles` は既定で `false` です。共有画面では無効のままにしてください。有効時は、対応するセッションを特定できた実行中のターンだけ、タイトルを最大48文字表示します。収集時は短縮前の全文を、表示時は受け取った文字列を検査しますが、すべての個人名や秘密情報を除去できる保証はありません。Base64 は暗号化ではありません。信頼できる設定とアカウントだけを使い、非公開の表示名を含む生成ファイルは共有しないでください。
+
+## Linux 専用端末に導入する
+
+デスクトップへの重ね表示ではなく、専用の画面を使う例です。x86-64 Linux、Landlock ABI 3 以上、pidfd、systemd、logind、PAM、ホストの `/proc/1/net/dev` の読み取り権限、一般ユーザーで起動できる Xorg、xauth、xrandr、xset、Liberation・DejaVu フォント、一般ユーザーのサンドボックスが動く Chrome が必要です。Debian 系なら `python3`、`tzdata`、`ca-certificates`、`libpam-systemd`、`xserver-xorg`、`xauth`、`x11-xserver-utils`、`fonts-liberation`、`fonts-dejavu-core` と Chrome を事前に用意します。ブラウザーのサンドボックスは無効にしないでください。
+
+収集には Hermes ユーザーの `~/.hermes/gateway_state.json`、所有者専用の `gateway.sock`（プロトコル1の `active-work`）、`default` なら直下、他は `profiles/<名前>` 下の `state.db`、タスク・実行・イベントを記録する Kanban DB が必要です。接続先プロセスを照合し、SQLite は読み取り専用で開き、書き込みを専用の実行時ディレクトリに限定します。Hermes の内部仕様は変わることがあります。欠損、未登録ボード、更新の途切れたリース、ソケット障害では待機を確定しません。スナップショットは最長5秒で失効します。メッセージやタスク本文は表示しません。画面はローカルファイルを使い、公開ポートは不要です。
+
+### インストール
+
+新規導入の例です。既存ファイルをバックアップし、tty1 と getty の元の状態を記録します。下記のアカウントや配置先が既に使われていたら中止してください。復旧できるよう別の SSH 接続かコンソールを確保し、使用中の端末やディスプレイマネージャーの画面は奪わないでください。
+
+1. `waffle-collector.service` の `User` と `HOME` を既存の Hermes ユーザーに変更し、`Group=waffle-read` は維持します。`kiosk.py` の `OUTPUTS` に接続中の全出力名と対応する Hz を設定し（例 `{'DP-1': 60}`）、`BROWSER`、Xorg のパス、未使用の `DISPLAY` を確認します。全画面を 1920×1080、原点 0,0 でミラー表示します。適切な X セッションで `xrandr --query` を確認してください。同梱設定は seat0 の tty1 がアクティブであることを前提とします。
+2. `systemctl show getty@tty1.service -p LoadState -p UnitFileState -p ActiveState -p SubState` の結果を記録します。読み込み済み・マスクなし・競合なしで、`inactive/dead` または利用者がログインしていない `active/running` の場合のみ進めます。既存のマスク（`masked-runtime` を含む）は変更せず、状態不明や競合の場合も中止します。
+3. リポジトリ直下で、以下の `hermes` を収集ユーザーに置き換えて実行します。新規グループ `waffle-config` は設定を読む3ユーザー専用です。天気ユーザーに `waffle-read` は付与しないでください。確認に失敗したら中止します。
+
+```sh
+sudo groupadd --system waffle-read
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin waffle-weather
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin waffle-kiosk
+sudo groupadd --system waffle-config
+sudo usermod -aG waffle-config hermes
+sudo usermod -aG waffle-config waffle-kiosk
+sudo usermod -aG waffle-config waffle-weather
+sudo install -d -m 0755 /opt/waffle
+sudo install -d -o root -g waffle-config -m 0750 /etc/waffle
+sudo getfacl -p /etc/waffle
+```
+
+`acl` パッケージの `getfacl` を使用します。ディレクトリに名前付き ACL やデフォルト ACL があれば、設定をコピーする前に中止します。なければ次に進みます。
+
+```sh
+sudo install -m 0644 dashboard.py display.html status.py weather.py kiosk.py /opt/waffle/
+sudo install -o root -g waffle-config -m 0640 "$HOME/waffle-settings/config.json" /etc/waffle/config.json
+sudo stat -c '%U:%G %a %n' /etc/waffle /etc/waffle/config.json
+sudo getfacl -p /etc/waffle/config.json
+getent group waffle-config
+sudo -u hermes -g waffle-read test -r /etc/waffle/config.json
+sudo -u waffle-kiosk test -r /etc/waffle/config.json
+sudo -u waffle-weather test -r /etc/waffle/config.json
+```
+
+所有者とグループが `root:waffle-config`、権限が順に `750`、`640`、メンバーは上記3ユーザーだけで、ACL で他に権限が付与されていないことを確認します。編集後も再確認してください。ユニットを配置し、今回マスクを追加できたか記録します。
+
+```sh
+sudo install -m 0644 waffle-display.pam /etc/pam.d/waffle-display
+sudo install -m 0644 waffle-collector.service waffle-display.service waffle-weather.service waffle-weather.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl mask --now getty@tty1.service
+sudo chvt 1
+sudo systemctl enable --now waffle-collector.service waffle-display.service
+```
+
+初回の収集後、表示用グループで稼働データが読め、天気ユーザーはアクセスできないことを確認します。次の3コマンドがすべて成功するまで天気を有効にしないでください。
+
+```sh
+sudo -u waffle-kiosk -g waffle-read test -r /run/waffle-feed/status.json
+sudo -u waffle-weather test ! -x /run/waffle-feed
+sudo -u waffle-weather test ! -r /run/waffle-feed/status.json
+```
+
+天気を使う場合だけ `sudo systemctl enable --now waffle-weather.timer` を実行します。タイマー起動時と以後15分ごとに、権限を限定した別ユーザーが緯度・経度と時間帯を HTTPS で Open-Meteo に送ります。取得先には指定地域と送信元の公開 IP が伝わります。設定に認証情報を入れないでください。取得後20分で前回値と明記し、1時間後または現地の日付変更で消します。通信障害、時間帯の別名や夏時間のずれで天気が出なくても時計は動きます。
+
+`systemctl status waffle-collector waffle-display` と `systemctl list-timers waffle-weather.timer`、作業・待機・復帰の表示を確認します。取得できない場合はプロファイルとボード、DB 権限、ゲートウェイの更新、Landlock、回線名を確認します。画面が出ない場合は VT、logind、Xorg のパスと出力モードを確認します。設定変更後は収集と表示の両サービスを再起動し、天気が必要な場合のみ `sudo systemctl start waffle-weather.service` を実行します。
+
+### 元に戻す
+
+別のセッションから表示を停止してから、元の端末設定に戻します。天気を導入していない場合は該当する操作を省きます。
+
+```sh
+sudo systemctl disable --now waffle-weather.timer waffle-display.service waffle-collector.service
+sudo systemctl stop waffle-weather.service
+sudo rm /etc/systemd/system/waffle-collector.service /etc/systemd/system/waffle-display.service /etc/systemd/system/waffle-weather.service /etc/systemd/system/waffle-weather.timer
+sudo rm /etc/pam.d/waffle-display
+sudo systemctl daemon-reload
+```
+
+getty は現在の稼働状況だけで判断せず、導入前の記録に従います。
+
+| 導入前 | 今回追加したマスクだけ解除 | 稼働状態の復元 |
+|---|---|---|
+| マスクなし・停止中 | 追加した場合は `sudo systemctl unmask getty@tty1.service` | 停止のままにする |
+| マスクなし・稼働中 | 追加した場合は `sudo systemctl unmask getty@tty1.service` | マスクがなく、停止中なら `sudo systemctl start getty@tty1.service` |
+| 既存マスクあり（永続・一時） | 変更なし。導入対象外 | 変更なし |
+
+再度 `systemctl show` で導入前の記録と照合し、バックアップを復元します。今回追加した `/opt/waffle` 内の5ファイル、`/etc/waffle/config.json` と空になった親ディレクトリ、`waffle-kiosk` と `waffle-weather` ユーザー、使われていない同名グループ、`waffle-read` と `waffle-config` のみ削除します。天気のキャッシュは再起動まで残ることがあります。既存の Hermes ユーザーとデータは削除しません。
+
+## ローカルテスト
+
+```sh
+python3 -B -m unittest -v test_demo test_status test_feeds
+CHROME=google-chrome python3 -B -m unittest -v test_browser
+systemd-analyze verify --generators=no --man=no waffle-collector.service waffle-display.service waffle-weather.service waffle-weather.timer
+```
+
+`CHROME` には一時ディレクトリを読み書きでき、サンドボックスが動く実行ファイルを指定します。合成 SQLite、ソケットと HTTPS の模擬応答、使い捨てブラウザープロファイルで検証します。実機の画面や個別の Hermes 環境との互換性は別途確認が必要です。
+
+## 出典・ライセンス
+
+天気は [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）に基づき、値を丸め、天気コードを独自の風景に変換します。商用利用などは [API 利用条件](https://open-meteo.com/en/terms) を確認してください。コードと独自の図案は [MIT](LICENSE) です。

@@ -1,0 +1,40 @@
+[Unit]
+Description=Waffle local console display
+Wants=waffle-collector.service
+After=waffle-collector.service systemd-user-sessions.service plymouth-quit-wait.service
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=waffle-kiosk
+Group=waffle-kiosk
+SupplementaryGroups=waffle-read waffle-weather
+PAMName=waffle-display
+TTYPath=/dev/tty1
+StandardInput=tty
+TTYReset=yes
+StandardOutput=null
+StandardError=null
+Environment=XDG_SESSION_TYPE=x11 XDG_SEAT=seat0 XDG_VTNR=1 LANG=C.UTF-8
+RuntimeDirectory=waffle-kiosk
+RuntimeDirectoryMode=0700
+WorkingDirectory=/run/waffle-kiosk
+ExecStart=/usr/bin/python3 -EsB /opt/waffle/kiosk.py
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+KillMode=mixed
+TimeoutStopSec=20
+Restart=always
+RestartSec=4
+RestartPreventExitStatus=78 SIGKILL SIGSEGV SIGABRT SIGBUS SIGILL SIGFPE
+
+[Install]
+WantedBy=multi-user.target

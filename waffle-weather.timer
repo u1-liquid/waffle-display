@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Waffle weather at startup and every 15 minutes
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=15min
+AccuracySec=1s
+Unit=waffle-weather.service
+
+[Install]
+WantedBy=timers.target

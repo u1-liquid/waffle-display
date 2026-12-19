@@ -1,0 +1,29 @@
+[Unit]
+Description=Waffle local activity collector
+After=local-fs.target
+
+[Service]
+Type=exec
+User=hermes
+Group=waffle-read
+Environment=HOME=/home/hermes
+ExecStart=/usr/bin/python3 -EsB /opt/waffle/status.py
+RuntimeDirectory=waffle-feed
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+Restart=always
+RestartSec=3
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
