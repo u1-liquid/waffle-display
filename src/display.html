@@ -60,16 +60,29 @@ const phrases={
         '定期の仕事を実行中','定期便が稼働中','定例の仕事に奮闘中','定期作業をこつこつと','定期便の出番です'],
   idle:['のんびり待機中','お声がけ待ち','出番を待ってます','ゆったり待機中','次のご用を待ってます',
         '静かに待機中','お呼びを待ってます','ひと息ついて待機中','いつでもどうぞ','ちょこんと待機中'],
-  notice:['✓ 一丁あがり！','✓ お仕事完了！','✓ できました！','✓ ひとつ片付きました','✓ 仕上がりました！',
-          '✓ いっちょ完了！','✓ ひと仕事おしまい！','✓ やり遂げました！','✓ タスク完了！','✓ ひと仕事できました']
+  missing:['待機中','情報待ち','更新待ち','状況待ち','データ待ち'],
+  notice:['一丁あがり！','お仕事完了！','できました！','ひとつ片付きました','仕上がりました！',
+          'いっちょ完了！','ひと仕事おしまい！','やり遂げました！','タスク完了！','ひと仕事できました']
 };
+const icons={turn:'💭',gateway:'⚙️',task:'🔥',cron:'⏰',idle:'☕',missing:'☕'};
 const pick=choices=>choices[Math.floor(Math.random()*choices.length)];
 const activity=[];
-function activityLabel(i,state){
-  if(!state){activity[i]=null;return ja?'待機中':'Unknown';}
-  if(!ja) return statuses[state];
-  if(activity[i]?.state!==state) activity[i]={state,label:pick(phrases[state])};
-  return activity[i].label;
+function activityLabels(s){
+  const states=names.map((_,i)=>s?.rows[i]?.[0]??'missing');
+  if(!ja) return states.map(state=>statuses[state]??'Unknown');
+  // 後ろの行でも状態が変わらなければ、先にその文言を確保する。
+  const used=new Set();
+  states.forEach((state,i)=>{
+    if(activity[i]?.state===state) used.add(activity[i].label);
+  });
+  return states.map((state,i)=>{
+    if(activity[i]?.state!==state){
+      const choices=phrases[state].filter(label=>!used.has(label));
+      const label=state==='missing'?choices[0]:pick(choices);
+      activity[i]={state,label};used.add(label);
+    }
+    return `${icons[state]} ${activity[i].label}`;
+  });
 }
 const rows=names.map((name,i)=>{
   const row=document.createElement('article');
@@ -186,20 +199,22 @@ function render(now=Date.now()/1000){
   document.body.dataset.mode=idle?'C':'A';document.body.dataset.scene=hour<5||hour>=19?'night':hour<8?'dawn':hour<16?'day':'dusk';
   text('now',formatter.format(now*1000)+' '+zone);
   const parts=Object.fromEntries(date.formatToParts(now*1000).map(p=>[p.type,p.value]));
-  text('date',(ja?`${parts.month} 月 ${parts.day} 日　${parts.weekday}`:day(now))+'　 /　 '+zone);
+  text('date',ja?`${parts.month} 月 ${parts.day} 日　${parts.weekday}`:day(now));
   text('clock',clock(now));showWeather(now,idle);
   text('active',s?.rows.filter(r=>r&&r[0]!=='idle').length||(s?.rows.every(Boolean)?'0':'—'));
   const other=s?.other_cron?` · ${ja?'表示外のCRON':'Other CRON'} ×${s.other_cron}`:'';
   text('total',` / ${names.length} agents${other}`);
+  const labels=activityLabels(s);
   rows.forEach((el,i)=>{
     const r=s?.rows[i],busy=r&&r[0]!=='idle';el.classList.toggle('quiet',!busy);
     const jobs=s?.cron[i];
-    let label=activityLabel(i,r?.[0]);
+    let label=labels[i];
     if(jobs){
       if(r[0]!=='cron') label+=' + CRON';
       else if(ja) label+=' CRON';
       if(jobs>1) label+=` ×${jobs}`;
     }
+    el.children[2].classList.toggle('counted',ja&&jobs>1);
     el.children[2].textContent=label;
     const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
     el.children[3].textContent=t===null?'—':t>=604800?(ja?'7日以上':'7d+'):(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
@@ -230,7 +245,7 @@ function render(now=Date.now()/1000){
     s.state==='busy'?(ja?'作業中':'Working'):(ja?'待機確認中':'Confirming idle'));
   if(s?.notice>seen&&s.notice<=now&&now-s.notice<4){
     seen=s.notice;
-    if(ja) text('notice',pick(phrases.notice));
+    if(ja) text('notice','✅ '+pick(phrases.notice));
   }
   $('notice').hidden=!s||now>=seen+4||now<seen;
 }

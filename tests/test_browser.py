@@ -82,12 +82,16 @@ class Browser(unittest.TestCase):
         self.cfg.update(locale='ja', brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
                         avatars={'default': 'leaf.png', 'art': 'missing.png'})
         dom = self.render('busy', missing='missing.png', setup='Math.random=()=>0;')
-        for label in ['>お返事を考え中<', '>タスクと格闘中<', '>Studio Inc.<', '17:42:00 JST',
+        for label in ['>💭 お返事を考え中<', '>🔥 タスクと格闘中<', '>Studio Inc.<', '17:42:00 JST',
                       '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
             self.assertIn(label, dom)
         dom = self.render(None)
-        for label in ['>雨<', '5 月 12 日　火曜日　 /　 JST', '17:42 JST 更新', '今日の最大降水確率']:
+        for label in ['>雨<', '>5 月 12 日　火曜日<', '17:42 JST 更新', '今日の最大降水確率']:
             self.assertIn(label, dom)
+        self.cfg['timezone'] = 'Pacific/Auckland'
+        dom = self.render('idle')
+        self.assertIn('>5 月 12 日　火曜日<', dom)
+        self.assertIn('17:40 Pacific/Auckland 更新', dom)
 
     def test_japanese_activity_choices_and_fit(self):
         self.cfg.update(locale='ja', show_titles=True)
@@ -119,19 +123,58 @@ class Browser(unittest.TestCase):
           result.overflow=overflow.join('|');result.size=[screenRect.width,screenRect.height].join('x');
           result.detail=[rows[0].querySelector('time').textContent,rows[0].lastChild.textContent,$('notice').hidden].join('|');
         ''', window='1920,1280').partition('<section')[0]
-        for state, first, suffix in [('turn', 'お返事を考え中', ' + CRON ×9999'),
-                                     ('task', 'タスクと格闘中', ' + CRON ×9999'),
-                                     ('gateway', '裏でごそごそ作業中', ' + CRON ×9999'),
-                                     ('cron', '定期便のお仕事中', ' CRON ×9999'),
-                                     ('idle', 'のんびり待機中', ''), ('notice', '✓ 一丁あがり！', '')]:
+        for state, first, suffix in [('turn', '💭 お返事を考え中', ' + CRON ×9999'),
+                                     ('task', '🔥 タスクと格闘中', ' + CRON ×9999'),
+                                     ('gateway', '⚙️ 裏でごそごそ作業中', ' + CRON ×9999'),
+                                     ('cron', '⏰ 定期便のお仕事中', ' CRON ×9999'),
+                                     ('idle', '☕ のんびり待機中', ''), ('notice', '✅ 一丁あがり！', '')]:
             with self.subTest(state=state):
                 labels = dom.partition(f'data-{state}="')[2].partition('"')[0].split('|')
                 self.assertEqual(labels[0], first+suffix)
                 self.assertEqual(len(set(labels)), 10)
-                self.assertTrue(all(s.endswith(suffix) and s.removesuffix(suffix) not in ('', '待機中') for s in labels))
+                prefix = first.split()[0]+' '
+                for label in labels:
+                    self.assertTrue(label.startswith(prefix) and label.endswith(suffix), label)
+                    self.assertNotIn(label.removeprefix(prefix).removesuffix(suffix), ('', '待機中'))
+                    self.assertNotIn('✓', label)
+                    self.assertEqual(label.count(prefix.strip()), 1)
         self.assertIn('data-detail="167:59:59|Plan · Garden|false"', dom)
         self.assertIn('data-overflow=""', dom)
         self.assertIn('data-size="1920x1080"', dom)
+
+    def test_japanese_roster_reservations(self):
+        self.cfg['locale'] = 'ja'
+        dom = self.render('busy', '''
+          const result=document.body.dataset, at=snapshot.at;
+          function record(key,now=at){
+            render(now);
+            result[key]=rows.map(r=>r.querySelector('span').textContent.split(' + CRON')[0]).join('|');
+          }
+          snapshot.rows=[['task',1],['turn',2],null,null,null];record('before');
+          snapshot.rows[0]=['turn',3];record('joined');
+          snapshot.rows.fill(['turn',4]);snapshot.cron=[1,2,0,3,9999];record('all');
+          snapshot.cron.fill(0);record('again',at+1);
+          snapshot.rows.fill(null,1);record('mixed');
+          snapshot.rows[2]=['idle',null];record('idle');
+          record('expired',at+5);record('later',at+6);
+        ''', setup='Math.random=()=>0;').partition('<section')[0]
+        def labels(key):
+            values = dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+            self.assertEqual(len({v.split(' ', 1)[-1] for v in values}), 5, values)
+            return values
+        before, joined, roster = labels('before'), labels('joined'), labels('all')
+        self.assertEqual(joined[1:], before[1:])
+        self.assertEqual(roster[:2], joined[:2])
+        self.assertTrue(all(v.startswith('💭 ') for v in roster))
+        self.assertEqual(labels('again'), roster)
+        mixed, idle, expired = labels('mixed'), labels('idle'), labels('expired')
+        self.assertEqual(mixed[:2], [roster[0], '☕ 待機中'])
+        self.assertEqual(idle, mixed[:2]+['☕ のんびり待機中']+mixed[3:])
+        self.assertEqual(expired[1], mixed[1])
+        self.assertEqual(expired[3:], mixed[3:])
+        self.assertTrue(all(v.startswith('☕ ') for v in expired))
+        self.assertNotIn(idle[2], expired)
+        self.assertEqual(labels('later'), expired)
 
     def test_japanese_activity_lifetime(self):
         self.cfg.update(locale='ja', agents={'default': 'Leaf', 'art': 'Sun'})
@@ -166,10 +209,10 @@ class Browser(unittest.TestCase):
         for key, count in [('taskrow', '4'), ('back', '5'), ('missing', '5'), ('returned', '6')]:
             self.assertEqual(values(key)[1:], start[1:3]+[count])
         self.assertNotEqual(values('back')[0], start[0])
-        self.assertEqual(values('missing')[0], '待機中')
+        self.assertEqual(values('missing')[0], '☕ 待機中')
         self.assertNotEqual(values('returned')[0], values('back')[0])
         self.assertIn('data-hidden="true"', dom)
-        self.assertEqual(values('stale'), ['待機中', '待機中', start[2], '6'])
+        self.assertEqual(values('stale'), ['☕ 待機中', '☕ 情報待ち', start[2], '6'])
         self.assertEqual(values('next')[-1], '9')
         self.assertNotEqual(values('next')[2], start[2])
 
@@ -193,9 +236,9 @@ class Browser(unittest.TestCase):
           document.body.dataset.forecast=$('temp').parentNode.textContent;
           render(before+1);
         ''')
-        self.assertRegex(dom, 'data-before="Tuesday,? 12 May 2026　 /　 Pacific/Auckland 23:59"')
+        self.assertRegex(dom, 'data-before="Tuesday,? 12 May 2026 23:59"')
         self.assertIn('data-forecast="12°C"', dom)
-        self.assertRegex(dom, '>Wednesday,? 13 May 2026　 /　 Pacific/Auckland<')
+        self.assertRegex(dom, '>Wednesday,? 13 May 2026<')
         self.assertIn('>00:00<', dom)
         self.assertIn('>Forecast unavailable<', dom)
         self.assertIn('Done today —', dom)
@@ -219,7 +262,7 @@ class Browser(unittest.TestCase):
         self.assertIn('>認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
 
     def test_missing_row_during_work_and_expiry(self):
-        for locale, fallback, unavailable in [('ja', '待機中', '確認不可'), ('en', 'Unknown', 'Unavailable')]:
+        for locale, fallback, unavailable in [('ja', '☕ 待機中', '確認不可'), ('en', 'Unknown', 'Unavailable')]:
             with self.subTest(locale=locale):
                 self.cfg.update(locale=locale, show_titles=True)
                 dom = self.render('busy', '''
@@ -235,10 +278,11 @@ class Browser(unittest.TestCase):
                   document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
                 ''', setup='Math.random=()=>0;')
                 body = dom.partition('<section')[0]
-                cron = '定期便のお仕事中 CRON' if locale == 'ja' else 'CRON'
+                cron = '⏰ 定期便のお仕事中 CRON' if locale == 'ja' else 'CRON'
                 self.assertIn(f'data-live="{cron}:Garden|{fallback}:|A"', body)
                 self.assertIn(f'data-unknown="{fallback}:|{unavailable}|A"', body)
-                self.assertIn(f'data-after="{fallback}:|{unavailable}|A"', body)
+                expired = '☕ 情報待ち' if locale == 'ja' else fallback
+                self.assertIn(f'data-after="{expired}:|{unavailable}|A"', body)
 
     def test_other_cron_summary(self):
         for locale, label in [('en', 'Other CRON'), ('ja', '表示外のCRON')]:
@@ -283,7 +327,7 @@ class Browser(unittest.TestCase):
         self.cfg.update(show_titles=True, locale='ja')
         dom = self.render(None, view=view, setup='Math.random=()=>0;')
         self.assertIn('>Garden &lt;b&gt;report&lt;/b&gt;<', dom)
-        self.assertIn('>タスクと格闘中 + CRON ×2<', dom)
+        self.assertIn('>🔥 タスクと格闘中 + CRON ×2<', dom)
 
     def test_cron_returns_from_ambient_and_expires(self):
         self.cfg['show_titles'] = True
@@ -363,7 +407,7 @@ class Browser(unittest.TestCase):
     def test_idle(self):
         dom = self.render('idle')
         for text in ['data-mode="C"', 'data-scene="dusk"', '>東京<', '>17:42<', 'data-sky="part"',
-                     '12 May 2026　 /　 Asia/Tokyo', '17:40 Asia/Tokyo', '>18.5</span><sup>°C<']:
+                     '12 May 2026<', '17:40 Asia/Tokyo', '>18.5</span><sup>°C<']:
             self.assertIn(text, dom)
 
 

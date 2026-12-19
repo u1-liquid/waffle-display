@@ -18,6 +18,7 @@ article:has(small:not(:empty)){grid-template-rows:72px 42px;align-content:center
 article small{grid-column:2/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 article small:empty{display:none}
 article span{color:#dadbef}article time{font-size:28px;color:var(--accent)}
+article span.counted{font-size:32px}
 .quiet,.quiet span,.quiet time{color:var(--dim)}.quiet b{font-weight:400}.quiet i{background:#292b3d;color:var(--dim)}
 aside{padding:40px;background:#1c1e30;border-radius:25px;align-self:start;height:748px}
 .pair{margin:12px 0 6px}strong{font-size:44px}.memory{font-size:34px}
