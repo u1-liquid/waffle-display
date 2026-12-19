@@ -44,11 +44,33 @@ $('active').before(ja?'いまの作業　':'Working　');text('memLabel',ja?'メ
 const receive=ja?'受信':'RX', send=ja?'送信':'TX';
 text('rxLabel',receive);text('txLabel',send);
 $('network').setAttribute('aria-label',ja?'過去10分の受信・送信速度':'Receive and send rates over the last 10 minutes');
-text('recent',ja?'最近の動き':'RECENT ACTIVITY');text('notice',ja?'✓　作業が完了しました':'Task completed');
+text('recent',ja?'最近の動き':'RECENT ACTIVITY');
+if(!ja) text('notice','Task completed');
 text('highLabel',ja?'最高':'High');text('lowLabel',ja?'最低':'Low');
 text('humidityLabel',ja?'湿度':'Humidity');text('chanceLabel',ja?'今日の最大降水確率':'Max precip.');
-const statuses=ja?{turn:'ターン予約中',gateway:'ゲートウェイ稼働中',task:'タスクを実行中',idle:'待機中'}:
-                  {turn:'Active turn',gateway:'Gateway active',task:'Running task',idle:'Idle'};
+const statuses={turn:'Active turn',gateway:'Gateway active',task:'Running task',idle:'Idle',cron:'CRON'};
+const phrases={
+  turn:['お返事を考え中','お返事を準備中','答えを練ってます','お返事を組み立て中','言葉を選んでます',
+        'お返事を思案中','お答えをまとめ中','お返事をこねこね中','知恵を絞ってます','お答えを考えてます'],
+  gateway:['裏でごそごそ作業中','裏でこつこつ作業中','舞台裏で仕事中','裏方として奮闘中','裏でせっせと作業中',
+           '陰でこっそり仕事中','裏で黙々と作業中','舞台裏で奮闘中','裏でちょこまか作業中','裏方のお仕事中'],
+  task:['タスクと格闘中','タスクに挑戦中','タスクに集中中','タスクを実行中','タスクに取り組み中',
+        'タスクとにらめっこ','タスクに奮闘中','タスクに全力投球','タスクに没頭中','タスクを進めてます'],
+  cron:['定期便のお仕事中','定例のお仕事中','定期便で奮闘中','いつもの定期作業中','定例作業に集中中',
+        '定期の仕事を実行中','定期便が稼働中','定例の仕事に奮闘中','定期作業をこつこつと','定期便の出番です'],
+  idle:['のんびり待機中','お声がけ待ち','出番を待ってます','ゆったり待機中','次のご用を待ってます',
+        '静かに待機中','お呼びを待ってます','ひと息ついて待機中','いつでもどうぞ','ちょこんと待機中'],
+  notice:['✓ 一丁あがり！','✓ お仕事完了！','✓ できました！','✓ ひとつ片付きました','✓ 仕上がりました！',
+          '✓ いっちょ完了！','✓ ひと仕事おしまい！','✓ やり遂げました！','✓ タスク完了！','✓ ひと仕事できました']
+};
+const pick=choices=>choices[Math.floor(Math.random()*choices.length)];
+const activity=[];
+function activityLabel(i,state){
+  if(!state){activity[i]=null;return ja?'待機中':'Unknown';}
+  if(!ja) return statuses[state];
+  if(activity[i]?.state!==state) activity[i]={state,label:pick(phrases[state])};
+  return activity[i].label;
+}
 const rows=names.map((name,i)=>{
   const row=document.createElement('article');
   for(const tag of ['i','b','span','time','small']) row.append(document.createElement(tag));
@@ -171,8 +193,14 @@ function render(now=Date.now()/1000){
   text('total',` / ${names.length} agents${other}`);
   rows.forEach((el,i)=>{
     const r=s?.rows[i],busy=r&&r[0]!=='idle';el.classList.toggle('quiet',!busy);
-    const jobs=s?.cron[i],marker=jobs>1?`CRON ×${jobs}`:'CRON';
-    el.children[2].textContent=!r?(ja?'待機中':'Unknown'):r[0]==='cron'?marker:statuses[r[0]]+(jobs?' + '+marker:'');
+    const jobs=s?.cron[i];
+    let label=activityLabel(i,r?.[0]);
+    if(jobs){
+      if(r[0]!=='cron') label+=' + CRON';
+      else if(ja) label+=' CRON';
+      if(jobs>1) label+=` ×${jobs}`;
+    }
+    el.children[2].textContent=label;
     const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
     el.children[3].textContent=t===null?'—':t>=604800?(ja?'7日以上':'7d+'):(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
     const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
@@ -197,10 +225,13 @@ function render(now=Date.now()/1000){
   text('brand',idle?`CPU ${value(1)}　MEM ${value(2)}　${receive} ${rx}　${send} ${tx}`:cfg.brand);
   const today=s&&day(now)===day(s.at)?s.today??'—':'—',waiting=s?.waiting??'—';
   text('counts',ja?`本日完了　${today} 件　　 待ち　${waiting} 件`:`Done today ${today}　 Waiting ${waiting}`);
-  text('signal',idle?statuses.idle:!s||s.state==='unknown'?(ja?'確認不可':'Unavailable'):
+  text('signal',idle?(ja?'待機中':statuses.idle):!s||s.state==='unknown'?(ja?'確認不可':'Unavailable'):
     s.gateway?(ja?'ゲートウェイ稼働　':'Gateway active · ')+s.gateway:
     s.state==='busy'?(ja?'作業中':'Working'):(ja?'待機確認中':'Confirming idle'));
-  if(s?.notice>seen&&s.notice<=now&&now-s.notice<4) seen=s.notice;
+  if(s?.notice>seen&&s.notice<=now&&now-s.notice<4){
+    seen=s.notice;
+    if(ja) text('notice',pick(phrases.notice));
+  }
   $('notice').hidden=!s||now>=seen+4||now<seen;
 }
 let pending=null;

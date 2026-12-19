@@ -20,7 +20,7 @@ class Browser(unittest.TestCase):
         self.cfg = dashboard.load(dashboard.EXAMPLE)
 
     def render(self, mode, check='', *, unsupported=False, view=None, code=61,
-               reduced=False, capture=None, reference=None, missing=None):
+               reduced=False, capture=None, reference=None, missing=None, setup='', window='1920,1080'):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).absolute()
             page = root / 'screen.html'
@@ -36,7 +36,7 @@ class Browser(unittest.TestCase):
                 dashboard.publish(root/'state', self.cfg, view)
                 dashboard.publish(root/'weather', self.cfg, [view['at'], 12, 89, code, 15, 10, 80])
                 kiosk.bridge(self.cfg, root/'state', root/'weather', root/'feeds.css')
-                check = f"Date.now=()=>{view['at']}000;"
+                check = f"Date.now=()=>{view['at']}000;" + check
             if reference:
                 html = reference.read_text(encoding='utf-8')
                 self.assertEqual(html.count('/*SETTINGS*/'), 1)
@@ -52,6 +52,8 @@ class Browser(unittest.TestCase):
             if unsupported:
                 # Exercise a missing browser zone even once newer browsers support it.
                 html = html.replace(self.cfg['timezone'], 'Test/Unsupported')
+            if setup:
+                html = html.replace("'use strict';", "'use strict';\n"+setup+'\n')
             page.write_text(html.replace('</script>', check+'\n</script>'))
             profile = root/'profile'
             profile.mkdir(mode=0o700)
@@ -59,7 +61,7 @@ class Browser(unittest.TestCase):
                 '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
                 '--disable-extensions', '--disable-sync', '--disable-component-update',
                 '--host-resolver-rules=MAP * ~NOTFOUND', '--user-data-dir='+str(root/'profile'),
-                '--window-size=1920,1080',
+                '--window-size='+window,
                 *(['--force-prefers-reduced-motion'] if reduced else []),
                 '--screenshot='+str(capture) if capture else '--dump-dom', page.as_uri()],
                 env=dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root/'config'), XDG_CACHE_HOME=str(root/'cache')),
@@ -79,13 +81,97 @@ class Browser(unittest.TestCase):
     def test_japanese(self):
         self.cfg.update(locale='ja', brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
                         avatars={'default': 'leaf.png', 'art': 'missing.png'})
-        dom = self.render('busy', missing='missing.png')
-        for label in ['>ターン予約中<', '>タスクを実行中<', '>Studio Inc.<', '17:42:00 JST',
+        dom = self.render('busy', missing='missing.png', setup='Math.random=()=>0;')
+        for label in ['>お返事を考え中<', '>タスクと格闘中<', '>Studio Inc.<', '17:42:00 JST',
                       '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
             self.assertIn(label, dom)
         dom = self.render(None)
         for label in ['>雨<', '5 月 12 日　火曜日　 /　 JST', '17:42 JST 更新', '今日の最大降水確率']:
             self.assertIn(label, dom)
+
+    def test_japanese_activity_choices_and_fit(self):
+        self.cfg.update(locale='ja', show_titles=True)
+        dom = self.render('busy', '''
+          const result=document.body.dataset, at=snapshot.at;
+          const states=['turn','task','gateway','cron','idle','notice'];
+          const samples=states.map(()=>[]), overflow=[];
+          const range=document.createRange();
+          snapshot.titles[0]=btoa('Plan');snapshot.cron_titles.fill(btoa('Garden'));
+          for(let i=0;i<10;i++){
+            snapshot.rows.fill(null);snapshot.cron.fill(0);snapshot.notice=null;
+            render(snapshot.at);
+            Math.random=()=>i/10;
+            snapshot.at=at+i;snapshot.until=snapshot.at+5;snapshot.notice=snapshot.at;
+            snapshot.rows=[['turn',604799],['task',604799],['gateway',null],['cron',604799],['idle',null]];
+            snapshot.cron=[9999,9999,9999,9999,0];render(snapshot.at);
+            const labels=rows.map(row=>row.querySelector('span')).concat($('notice'));
+            labels.forEach((label,j)=>{
+              samples[j].push(label.textContent);
+              range.selectNodeContents(label);
+              const end=j<rows.length?rows[j].querySelector('time').getBoundingClientRect().left:
+                label.getBoundingClientRect().right;
+              if(range.getClientRects().length!==1||range.getBoundingClientRect().right>end+0.5
+                 ||label.parentElement.scrollWidth>label.parentElement.clientWidth) overflow.push(label.textContent);
+            });
+          }
+          states.forEach((key,j)=>result[key]=samples[j].join('|'));
+          const screenRect=document.querySelector('section').getBoundingClientRect();
+          result.overflow=overflow.join('|');result.size=[screenRect.width,screenRect.height].join('x');
+          result.detail=[rows[0].querySelector('time').textContent,rows[0].lastChild.textContent,$('notice').hidden].join('|');
+        ''', window='1920,1280').partition('<section')[0]
+        for state, first, suffix in [('turn', 'お返事を考え中', ' + CRON ×9999'),
+                                     ('task', 'タスクと格闘中', ' + CRON ×9999'),
+                                     ('gateway', '裏でごそごそ作業中', ' + CRON ×9999'),
+                                     ('cron', '定期便のお仕事中', ' CRON ×9999'),
+                                     ('idle', 'のんびり待機中', ''), ('notice', '✓ 一丁あがり！', '')]:
+            with self.subTest(state=state):
+                labels = dom.partition(f'data-{state}="')[2].partition('"')[0].split('|')
+                self.assertEqual(labels[0], first+suffix)
+                self.assertEqual(len(set(labels)), 10)
+                self.assertTrue(all(s.endswith(suffix) and s.removesuffix(suffix) not in ('', '待機中') for s in labels))
+        self.assertIn('data-detail="167:59:59|Plan · Garden|false"', dom)
+        self.assertIn('data-overflow=""', dom)
+        self.assertIn('data-size="1920x1080"', dom)
+
+    def test_japanese_activity_lifetime(self):
+        self.cfg.update(locale='ja', agents={'default': 'Leaf', 'art': 'Sun'})
+        view = dashboard.demo(self.cfg, 'busy')
+        view['rows'][1] = ['turn', 20]
+        view['notice'] = view['at']
+        dom = self.render(None, '''
+          const result=document.body.dataset;
+          const read=()=>[...rows.map(r=>r.querySelector('span').textContent),$('notice').textContent,draws].join('|');
+          pending.addEventListener('load',()=>{
+            result.start=read();render(snapshot.at+1);result.tick=read();refresh();
+            pending.addEventListener('load',()=>{
+              result.refresh=read();const at=snapshot.at;
+              snapshot.rows[0]=['task',0];render(at);result.taskrow=read();
+              snapshot.rows[0]=['turn',1];render(at);result.back=read();
+              snapshot.rows[0]=null;render(at);result.missing=read();
+              snapshot.rows[0]=['turn',2];render(at);result.returned=read();
+              render(at+4);result.hidden=$('notice').hidden;
+              render(at+5);result.stale=read();
+              snapshot.at=at+5;snapshot.until=at+10;snapshot.notice=at+5;
+              render(at+5);render(at+6);result.next=read();
+            });
+          });
+        ''', view=view, setup='let draws=0;Math.random=()=>draws++/10;').partition('<section')[0]
+        def values(key):
+            return dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+        start = values('start')
+        self.assertEqual(start[-1], '3')
+        self.assertNotEqual(start[0], start[1])
+        self.assertEqual(values('tick'), start)
+        self.assertEqual(values('refresh'), start)
+        for key, count in [('taskrow', '4'), ('back', '5'), ('missing', '5'), ('returned', '6')]:
+            self.assertEqual(values(key)[1:], start[1:3]+[count])
+        self.assertNotEqual(values('back')[0], start[0])
+        self.assertEqual(values('missing')[0], '待機中')
+        self.assertNotEqual(values('returned')[0], values('back')[0])
+        self.assertIn('data-hidden="true"', dom)
+        self.assertEqual(values('stale'), ['待機中', '待機中', start[2], '6'])
+        self.assertEqual(values('next')[-1], '9')
+        self.assertNotEqual(values('next')[2], start[2])
 
     def test_unsupported_zone(self):
         for mode in ('idle', None):
@@ -147,9 +233,10 @@ class Browser(unittest.TestCase):
                   snapshot.state='busy';render(at);
                   render(at+5);
                   document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
-                ''')
+                ''', setup='Math.random=()=>0;')
                 body = dom.partition('<section')[0]
-                self.assertIn(f'data-live="CRON:Garden|{fallback}:|A"', body)
+                cron = '定期便のお仕事中 CRON' if locale == 'ja' else 'CRON'
+                self.assertIn(f'data-live="{cron}:Garden|{fallback}:|A"', body)
                 self.assertIn(f'data-unknown="{fallback}:|{unavailable}|A"', body)
                 self.assertIn(f'data-after="{fallback}:|{unavailable}|A"', body)
 
@@ -194,9 +281,9 @@ class Browser(unittest.TestCase):
         self.assertIn('>Running task + CRON ×2<', dom)
         self.assertIn('>Gateway active + CRON<', dom)
         self.cfg.update(show_titles=True, locale='ja')
-        dom = self.render(None, view=view)
+        dom = self.render(None, view=view, setup='Math.random=()=>0;')
         self.assertIn('>Garden &lt;b&gt;report&lt;/b&gt;<', dom)
-        self.assertIn('>タスクを実行中 + CRON ×2<', dom)
+        self.assertIn('>タスクと格闘中 + CRON ×2<', dom)
 
     def test_cron_returns_from_ambient_and_expires(self):
         self.cfg['show_titles'] = True
