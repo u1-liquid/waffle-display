@@ -69,9 +69,6 @@ body[data-mode=C]{color:#fff4de;--accent:#ffcca4;--dim:#efdfdb;--line:transparen
 .nums{font-size:32px;gap:32px;margin-top:21px}
 .nums label{font-size:24px;margin-right:10px;color:#e4ebf3}
 #updated{font-size:21px;letter-spacing:1px;color:#d4dfec;margin-top:26px}
-#credit{display:block;margin-top:5px;font:18px/1.5 'Liberation Sans','Noto Sans CJK JP',sans-serif;color:#d4dfec}
-#credit[hidden]{display:none}
-#credit a{color:inherit;text-decoration:none}
 #glyph{width:76px;height:76px;stroke:#ffe0ad;stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #landscape:not([data-sky]) :is(.unit,.nums,#glyph){display:none}
 #landscape:not([data-sky]) .place{border:0;padding:0;margin:0;font-size:32px}

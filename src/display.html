@@ -49,15 +49,12 @@
           </div>
         </div>
         <div class="nums">
-          <div><label>最高</label><span id="high"></span></div>
-          <div><label>最低</label><span id="low"></span></div>
-          <div><label>湿度</label><span id="humidity"></span></div>
-          <div><label>今日の最大降水確率</label><span id="chance"></span></div>
+          <div><label>予想最高</label><span id="high"></span></div>
+          <div><label>予想最低</label><span id="low"></span></div>
+          <div><label>観測湿度</label><span id="humidity"></span></div>
+          <div><label>降水確率（6時間）</label><span id="chance"></span></div>
         </div>
         <div id="updated"></div>
-        <small id="credit" hidden inert>
-          <a href="https://open-meteo.com/">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>（加工）
-        </small>
       </div>
     </div>
     <footer>
@@ -76,12 +73,19 @@ const $ = id => document.getElementById(id);
 const text = (id, value) => $(id).textContent = value;
 const {names, timezone: timeZone} = cfg;
 const zone = timeZone === 'Asia/Tokyo' ? 'JST' : timeZone;
-let formatter, date;
+let formatter, date, weatherDate, weatherTime;
 try {
   formatter = new Intl.DateTimeFormat('ja-JP', {
     timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
   });
   date = new Intl.DateTimeFormat('ja-JP', {timeZone, dateStyle: 'full'});
+  const weatherZone = cfg.demo ? timeZone : 'Asia/Tokyo';
+  weatherDate = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: weatherZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  weatherTime = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: weatherZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
 } catch (error) {
   if (!(error instanceof RangeError)) throw error;
 }
@@ -99,9 +103,6 @@ text('host', cfg.host);
 text('machine', cfg.host.toUpperCase());
 text('company', cfg.brand);
 text('place', cfg.location);
-for (const type of ['click', 'auxclick']) {
-  $('credit').addEventListener(type, event => event.preventDefault());
-}
 
 const phrases={
   turn:['お返事を考え中','お返事を準備中','答えを練ってます','お返事を組み立て中','言葉を選んでます',
@@ -168,16 +169,12 @@ for(const layer of document.querySelectorAll('.fall')){
   for(const [x,y] of [[1920,0],[dx,-1080],[dx?dx-1920:1920,-1080]]) svg(layer,'use',{href:'#'+group.id,x,y});
 }
 
-const conditions = new Map();
-for (const [codes, label, sky] of [
-  [[0], '快晴', 'clear'], [[1], '晴れ', 'clear'], [[2], '晴れ時々曇り', 'part'],
-  [[3], '曇り', 'cloud'], [[45, 48], '霧', 'fog'], [[51, 53, 55], '霧雨', 'rain'],
-  [[56, 57, 66, 67], '着氷性の雨', 'rain'], [[61, 63, 65], '雨', 'rain'],
-  [[71, 73, 75, 77], '雪', 'snow'], [[80, 81, 82], 'にわか雨', 'rain'],
-  [[85, 86], 'にわか雪', 'snow'], [[95], '雷雨', 'storm'], [[96, 99], 'ひょう・雷雨', 'storm']
-]) {
-  for (const code of codes) conditions.set(code, [label, sky]);
-}
+const conditions = new Map(cfg.codes.map(code => {
+  const primary = code === 101 ? ['晴れ時々曇り', 'part'] : code === 350 ? ['雷雨', 'storm'] :
+    code < 200 ? ['晴れ', 'clear'] : code < 300 ? ['曇り', 'cloud'] :
+    code < 400 ? ['雨', 'rain'] : ['雪', 'snow'];
+  return [code, primary];
+}));
 const cloud='M17 40a11 11 0 0 1 0-22a15 15 0 0 1 29 3a10 10 0 1 1 2 19Z';
 const glyphs={cloud,part:cloud+'M45 8a10 10 0 0 1 13 13',fog:'M10 20H48M16 32H55M8 44H44',
   rain:cloud+'M21 48l-4 9M34 48l-4 9M47 48l-4 9',storm:cloud+'M33 31L21 48H33L28 60L46 42H34L39 31',
@@ -262,22 +259,20 @@ function chart(canvas, history, index, color, now, scale = 100) {
 let weather = null, lost = false, snapshot = cfg.demo, seen = 0;
 
 function receiveWeather(data, now) {
-  lost=true;
-  if(!Array.isArray(data)||data.length!==7) return;
-  const [at,temp,humidity,code,hi,lo,rain]=data;
-  if(!integer(at,now)||now-at>=3600||day(at)!==day(now)||!conditions.has(code)
-    ||![temp,hi,lo].every(v=>Number.isFinite(v)&&v>=-90&&v<=65)||hi<lo
-    ||!integer(humidity,100)||!integer(rain,100)) return;
+  lost = true;
+  if (!Array.isArray(data) || data.length !== 8) return;
+  const [at,temp,humidity,code,hi,lo,rain,failed] = data;
+  const degrees = v => Number.isFinite(v) && v >= -90 && v <= 65;
+  if (!integer(at,now) || !at || !conditions.has(code) || !degrees(temp)
+    || ![hi,lo].every(v => v === null || degrees(v)) || (hi !== null && lo !== null && hi < lo)
+    || !integer(humidity,100) || !integer(rain,100) || typeof failed !== 'boolean') return;
   weather = data;
-  lost = false;
+  lost = failed;
 }
 
 function showWeather(now, idle) {
   const scene = $('landscape');
-  if (weather && (now < weather[0] || now - weather[0] >= 3600 || day(now) !== day(weather[0]))) {
-    weather = null;
-  }
-  $('credit').hidden = !idle || !weather || !!cfg.demo;
+  if (weather && now < weather[0]) weather = null;
   if (!idle || !weather) delete scene.dataset.sky;
   if (!idle) return;
 
@@ -287,14 +282,17 @@ function showWeather(now, idle) {
   const glyph = sky === 'clear' && document.body.dataset.scene === 'night' ? 'moon' : sky;
   $('glyph').firstElementChild.setAttribute('d', glyphs[glyph] || '');
   const degrees = v => String(Number(v.toFixed(1))).replace('-', '−');
-  text('condition', label);
+  text('condition', weather ? '予報：' + label : label);
+  $('temp').parentNode.style.display = weather ? '' : 'none';
   text('temp', weather ? degrees(temp) : '');
-  text('high', weather ? degrees(hi) + '°' : '');
-  text('low', weather ? degrees(lo) + '°' : '');
+  text('high', hi != null ? degrees(hi) + '°' : '—');
+  text('low', lo != null ? degrees(lo) + '°' : '—');
   text('humidity', weather ? humidity + '%' : '');
   text('chance', weather ? rain + '%' : '');
-  const stale = lost || now - at >= 1200 ? '前回の情報　' : '';
-  const update = weather ? `${stale}${clock(at)} ${zone} 更新` : '';
+  const dateAt = weather && weatherDate.format(at * 1000);
+  const stale = lost || now - at >= 1200 || dateAt !== weatherDate.format(now * 1000);
+  const stamp = weather && `${weatherTime.format(at * 1000)} ${cfg.demo ? zone : 'JST'}`;
+  const update = weather ? `${stale ? '前回の情報　' + dateAt + ' ' : ''}${stamp} 更新` : '';
   text('updated', cfg.demo ? (update ? `${update}　 /　 デモ` : 'デモ') : update);
 }
 
@@ -420,7 +418,7 @@ function refresh() {
   document.head.append(link);
 }
 
-if (!date) {
+if (!weatherTime) {
   const screen = document.querySelector('section');
   const heading = document.createElement('h1');
   heading.textContent = '未対応のタイムゾーン: ' + timeZone;
@@ -428,7 +426,7 @@ if (!date) {
   screen.replaceChildren(heading,
     'ブラウザを更新するか、Pythonとブラウザの両方が対応するIANAタイムゾーンを選び、デモを再生成するかキオスクを再起動してください。');
 } else if (cfg.demo) {
-  receiveWeather([snapshot.at - 120, 18.5, 64, 2, 21, 11, 20], snapshot.at);
+  receiveWeather([snapshot.at - 120, 18.5, 64, 101, 21, 11, 20, false], snapshot.at);
   render(snapshot.at);
 } else {
   render();

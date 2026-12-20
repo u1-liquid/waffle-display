@@ -19,9 +19,9 @@ class Browser(unittest.TestCase):
     def setUp(self):
         self.cfg = dashboard.load(dashboard.EXAMPLE)
 
-    def render(self, mode, check='', *, unsupported=False, view=None, code=61,
+    def render(self, mode, check='', *, unsupported=False, view=None, code=300,
                reduced=False, capture=None, reference=None, missing=None, setup='', window='1920,1080',
-               weather_age=0):
+               weather_age=0, feed=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).absolute()
             page = root / 'screen.html'
@@ -35,8 +35,11 @@ class Browser(unittest.TestCase):
                 if view is None:
                     view = dashboard.demo(self.cfg, 'idle')
                 dashboard.publish(root/'state', self.cfg, view)
-                if weather_age is not None:
-                    dashboard.publish(root/'weather', self.cfg, [view['at']-weather_age, 12, 89, code, 15, 10, 80])
+                if feed is not None:
+                    (root/'weather').write_bytes(feed)
+                elif weather_age is not None:
+                    dashboard.publish(root/'weather', dashboard.weather_key(self.cfg),
+                                      [view['at']-weather_age, 12, 89, code, 15, 10, 80, False])
                 kiosk.bridge(self.cfg, root/'state', root/'weather', root/'feeds.css')
                 check = f"Date.now=()=>{view['at']}000;" + check
             if reference:
@@ -80,43 +83,58 @@ class Browser(unittest.TestCase):
                 self.assertIn('data-scene=', dom, dom[-400:] or result.stderr[-1200:])
             return dom
 
-    def test_weather_credit(self):
-        for mode, age, update, credit in [(None, 0, '17:42 JST 更新', True),
-                                          (None, 1200, '前回の情報　17:22 JST 更新', True),
-                                          (None, None, '', False), ('idle', 0, '17:40 JST 更新　 /　 デモ', False)]:
+    def test_jma_retention(self):
+        from tests.test_feeds import jma, outage
+        view = dashboard.demo(self.cfg, 'idle')
+        stamp = view['at'] + 6*3600 - 120
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'forecast.json'
+            for stage, shift in [('fresh', 0), ('failure', 5400), ('recovery', 6000)]:
+                with self.subTest(stage=stage):
+                    now = stamp+shift
+                    view.update(at=now, until=now+5, history=[], events=[])
+                    if stage == 'failure':
+                        with self.assertRaises(TimeoutError):
+                            outage(path, self.cfg, now)
+                    else:
+                        jma(path, self.cfg, now, 14 if shift else 12.5)
+                    dom = self.render(None, view=view, feed=path.read_bytes() if path.exists() else b'')
+                    if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                        self.render(None, view=view, feed=path.read_bytes(), reduced=True,
+                                    capture=Path(destination)/f'{stage}.png')
+                    self.assertIn('>14</span>' if stage == 'recovery' else '>12.5</span>', dom)
+                    self.assertIn('>89%<', dom)
+                    self.assertIn('>70%<', dom)
+                    if stage == 'failure':
+                        self.assertIn('前回の情報　2026/05/12 23:40 JST', dom)
+                        self.assertNotIn('今日の', dom)
+                    else:
+                        self.assertNotIn('前回の情報', dom)
+                        self.assertIn('01:20 JST 更新' if shift else '23:40 JST 更新', dom)
+
+    def test_weather_panel(self):
+        for mode, age, update in [(None, 0, '17:42 JST 更新'),
+                                  (None, 1200, '前回の情報　2026/05/12 17:22 JST 更新'),
+                                  (None, None, ''), ('idle', 0, '17:40 JST 更新　 /　 デモ')]:
             with self.subTest(mode=mode, age=age):
-                dom = self.render(mode, '''
+                dom = self.render(mode, """
                   window.addEventListener('load', () => {
-                    const result = document.body.dataset;
-                    const panel = $('weather'), updated = $('updated');
-                    result.update = updated.textContent;
-                    result.credit = panel.innerText.includes('Open-Meteo · CC BY 4.0（加工）');
-                    const links = [...panel.querySelectorAll('a')].filter(a => a.getClientRects().length);
-                    result.links = links.map(a => a.href).join('|');
-                    result.inert = links.every(a => {
-                      a.focus();
-                      return document.activeElement !== a && a.closest('[inert]') &&
-                      ['click', 'auxclick'].every(type => !a.dispatchEvent(
-                        new Event(type, {bubbles:true, cancelable:true})));
-                    });
+                    const result = document.body.dataset, panel = $('weather');
+                    result.update = $('updated').textContent;
                     const box = panel.getBoundingClientRect();
                     const screen = document.querySelector('section').getBoundingClientRect();
                     result.fit = screen.width === 1920 && screen.height === 1080 && box.right <= screen.right &&
                       box.bottom <= document.querySelector('footer').getBoundingClientRect().top &&
-                      [...panel.children].every(el => el.scrollWidth <= el.clientWidth) &&
-                      links.every(a => a.getClientRects().length === 1 &&
-                        a.getBoundingClientRect().top >= updated.getBoundingClientRect().bottom);
+                      [...panel.children].every(el => el.scrollWidth <= el.clientWidth);
                   });
-                ''', weather_age=age, window='1920,1280')
+                """, weather_age=age, window='1920,1280')
                 self.assertIn('data-mode="C"', dom)
                 self.assertIn(f'data-update="{update}"', dom.partition('<section')[0])
-                self.assertIn(f'data-credit="{str(credit).lower()}"', dom)
-                urls = 'https://open-meteo.com/|https://creativecommons.org/licenses/by/4.0/' if credit else ''
-                self.assertIn(f'data-links="{urls}"', dom)
-                self.assertIn('data-inert="true"', dom)
+                self.assertNotRegex(dom, 'Open-Meteo|気象庁|JMA|<a ')
                 self.assertIn('data-fit="true"', dom)
                 if age is None:
                     self.assertIn('>天気を取得できません<', dom)
+                    self.assertIn('>17:42<', dom)
 
     def test_japanese(self):
         self.cfg.update(brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
@@ -126,7 +144,7 @@ class Browser(unittest.TestCase):
                       '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
             self.assertIn(label, dom)
         dom = self.render(None)
-        for label in ['>雨<', '>5 月 12 日　火曜日<', '17:42 JST 更新', '今日の最大降水確率']:
+        for label in ['>予報：雨<', '>5 月 12 日　火曜日<', '17:42 JST 更新', '降水確率（6時間）']:
             self.assertIn(label, dom)
         self.cfg['timezone'] = 'Pacific/Auckland'
         dom = self.render('idle')
@@ -270,7 +288,7 @@ class Browser(unittest.TestCase):
         dom = self.render('idle', '''
           const before=Date.parse('2026-05-12T11:59:59Z')/1000;
           snapshot.at=before;snapshot.until=before+5;
-          receiveWeather([before,12,70,2,14,7,20],before);render(before);
+          receiveWeather([before,12,70,101,14,7,20,false],before);render(before);
           document.body.dataset.before=$('date').textContent+' '+$('clock').textContent;
           document.body.dataset.forecast=$('temp').parentNode.textContent;
           render(before+1);
@@ -279,12 +297,12 @@ class Browser(unittest.TestCase):
         self.assertIn('data-forecast="12°C"', dom)
         self.assertIn('>5 月 13 日　水曜日<', dom)
         self.assertIn('>00:00<', dom)
-        self.assertIn('>天気を取得できません<', dom)
+        self.assertIn('>12</span>', dom)
         self.assertIn('本日完了　— 件', dom)
 
     def test_local_stylesheet(self):
         dom = self.render(None)
-        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>雨<']:
+        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>予報：雨<']:
             self.assertIn(text, dom)
 
     def test_busy(self):
@@ -469,27 +487,31 @@ class Browser(unittest.TestCase):
     def test_weather_transitions(self):
         dom = self.render('idle', '''
           const at=snapshot.at;
-          for(const [code,kind] of [[61,'rain'],[71,'snow']]){
-            receiveWeather([at,2,90,code,4,0,70],at);render(at);
+          for(const [code,kind] of [[300,'rain'],[400,'snow']]){
+            receiveWeather([at,2,90,code,4,0,70,false],at);render(at);
             document.body.dataset[kind]=$(kind).getAnimations({subtree:true}).length;
           }
           receiveWeather(null,at);render(at);
           document.body.dataset.last=$('updated').textContent;
           weather[0]=at-3600;render(at);
+          document.body.dataset.retained=$('condition').textContent;
+          receiveWeather([at,16,60,100,19,null,0,false],at);render(at);
+          document.body.dataset.recovered=[$('temp').textContent,$('updated').textContent].join('|');
         ''')
-        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', '>天気を取得できません<']:
+        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', 'data-retained="予報：雪"',
+                     'data-recovered="16|17:42 JST 更新', '>予報：晴れ<']:
             self.assertIn(text, dom)
 
     def test_japanese_reduced_motion(self):
         dom = self.render('idle', '''
           const at=snapshot.at;
-          for(const [code,kind] of [[2,'clouds'],[61,'rain'],[71,'snow']]){
-            receiveWeather([at,2,90,code,4,0,70],at);render(at);
+          for(const [code,kind] of [[200,'clouds'],[300,'rain'],[400,'snow']]){
+            receiveWeather([at,2,90,code,4,0,70,false],at);render(at);
             document.body.dataset[kind]=$(kind).getAnimations({subtree:true}).length;
           }
           receiveWeather(null,at);render(at);
         ''', reduced=True)
-        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>雪<', '前回の情報']:
+        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>予報：雪<', '前回の情報']:
             self.assertIn(label, dom)
 
     def test_phases_and_busy_return(self):
@@ -535,7 +557,7 @@ if __name__ == '__main__':
             browser.render(None, capture=output/f'{label}.png', reduced=True, weather_age=age)
     else:
         mismatches = []
-        for label, code in [('busy', 2), ('fair', 2), ('rain', 61), ('snow', 71)]:
+        for label, code in [('busy', 101), ('fair', 101), ('rain', 300), ('snow', 400)]:
             view = dashboard.demo(browser.cfg, 'busy' if label == 'busy' else 'idle')
             actual, expected = output/f'{label}.png', output/f'reference-{label}.png'
             browser.render(None, view=view, code=code, reduced=True, capture=actual)

@@ -2,18 +2,16 @@
 import base64
 from contextlib import ExitStack
 import json
-import math
 import os
 from pathlib import Path
 import re
 import secrets
 import select
 import signal
-import stat
 import subprocess
 import tempfile
 
-from dashboard import CONFIG, load, page, revision, unique
+from dashboard import CONFIG, load, page, read_feed, read_weather, revision
 
 RUNTIME = Path('/run/waffle-kiosk')
 BROWSER = '/usr/bin/google-chrome-stable'
@@ -50,30 +48,11 @@ def configure(outputs):
     subprocess.run(['/usr/bin/xset', '-dpms'], check=True, timeout=5)
 
 
-def read_feed(source, expected, limit):
-    try:
-        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return None
-            raw = f.read(limit+1)
-        if len(raw) <= limit:
-            frame = json.loads(raw, object_pairs_hook=unique)
-            if isinstance(frame, list) and len(frame) == 2 and frame[0] == expected:
-                json.dumps(frame[1], allow_nan=False)
-                return frame[1]
-    except (OSError, ValueError, OverflowError, RecursionError):
-        pass
-    return None
-
-
 def bridge(cfg, status, forecast, target):
     # Only the kiosk writes stylesheets; neither upstream file is executable CSS.
     expected = revision(cfg)
     view = read_feed(status, expected, 24576)
-    weather = read_feed(forecast, expected, 256)
-    if not (isinstance(weather, list) and len(weather) == 7 and
-            all(type(v) in (int, float) and -1e12 < v < 1e12 and math.isfinite(v) for v in weather)):
-        weather = None
+    weather = read_weather(forecast, cfg)
     data = base64.b64encode(json.dumps([view, weather]).encode()).decode('ascii')
     with tempfile.NamedTemporaryFile(dir=target.parent, mode='w', delete=False) as out:
         try:

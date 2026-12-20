@@ -69,7 +69,8 @@ class Demo(unittest.TestCase):
                 self.load(other_profiles=['hidden'], activity_aliases=aliases)
 
     def test_invalid(self):
-        for key, value in [('latitude', True), ('longitude', 181), ('latitude', float('nan')),
+        for key, value in [('latitude', 35), ('longitude', 139), ('jma_station', 44132),
+                           ('jma_office', '../123'), ('jma_area', '１30010'), ('jma_temp_station', '1234'),
                            ('timezone', 'Unknown/Zone'), ('agents', {}), ('agents', {'..': 'Leaf'}),
                            ('host', '</script>'), ('show_titles', 'yes'), ('extra', 1),
                            ('interfaces', ['../dev']), ('boards', ['a', 'a']),

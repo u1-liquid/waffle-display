@@ -18,7 +18,7 @@ python3 -B src/dashboard.py busy busy.html
 python3 -B src/dashboard.py idle idle.html --config examples/config.example.json
 ```
 
-Open the two generated files directly in your browser. Use new filenames on subsequent runs. The example shows fictional agents at 17:42 JST near Tokyo Station. Metrics and weather are synthetic; neither demo reads local activity or calls a weather service. `src/display.html` is a template, not the entry point. Use a Japanese font such as Noto Sans CJK JP (`fonts-noto-cjk` on Debian) for the example labels.
+Open the two generated files directly in your browser. Use new filenames on subsequent runs. The example shows fictional agents at 17:42 JST in Tokyo. Metrics and weather are synthetic; neither demo reads local activity or calls a weather service. `src/display.html` is a template, not the entry point. Use a Japanese font such as Noto Sans CJK JP (`fonts-noto-cjk` on Debian) for the example labels.
 
 ## Configure
 
@@ -40,7 +40,8 @@ Fields through `show_titles` in the example are required. Duplicate and unknown 
 
 Choose an IANA zone supported by **both** Python `zoneinfo` and the display browser's `Intl`. Their timezone data can differ. Open the preview in the target browser: if it says “未対応のタイムゾーン” (unsupported time zone), update the browser or choose a shared zone appropriate for the location. Regenerate the preview or reinstall the corrected configuration and restart the collector and display. The clock does not fall back to UTC or the host zone.
 
-- `host` and `location` are display labels, not network destinations. Use non-sensitive labels (1–18 letters, digits, spaces, underscores or hyphens). Set `latitude` (−90 to 90), `longitude` (−180 to 180) and `timezone` (IANA, e.g. `Asia/Tokyo`) together. The clock, date, daily totals and forecast use that zone. Local phases start at 05:00, 08:00, 16:00 and 19:00, not astronomical sunrise. Rain and snow animate unless reduced motion is requested.
+- `host` and `location` are display labels, not network destinations. Use non-sensitive labels (1–18 letters, digits, spaces, underscores or hyphens). Set `timezone` (IANA, e.g. `Asia/Tokyo`) for the clock, date and daily totals. Live weather uses JST. Local phases start at 05:00, 08:00, 16:00 and 19:00, not astronomical sunrise. Rain and snow animate unless reduced motion is requested.
+- Before upgrading, remove `latitude` and `longitude` and add four strings, preserving leading zeros. Tokyo example: `jma_station` (AMeDAS) `44132`, `jma_office` (forecast office) `130000`, `jma_area` (forecast area) `130010`, `jma_temp_station` (temperature forecast point) `44132`. Match all four to the location label.
 - `agents` maps one to five exact gateway profile names to display labels, in row order. `other_profiles` lists additional served profiles that count towards activity without getting a row. Together they must match the running gateway exactly. `boards` lists named boards under `~/.hermes/kanban/boards`; the root `~/.hermes/kanban.db` is always read. Use `[]` for no additional boards.
 - `interfaces` lists physical Linux network devices to sum, e.g. `["eth0"]`. Check `ip -brief link` and `/sys/class/net`; exclude bridges, virtual devices and loopback to avoid double counting. Rates use decimal bytes/s. Missing devices, counter resets and sampling gaps produce dashes, not zeroes.
 - `show_titles` defaults to `false`. Keep it off on shared screens. **When enabled, titles appear unredacted, including any personal information or secrets.** The display shows up to 48 characters of the session title only for an unambiguous active turn with matching ownership. It never substitutes message text. Base64 is not encryption. Use only trusted labels, configuration and local accounts; do not share generated pages containing private labels.
@@ -127,7 +128,9 @@ sudo -u waffle-weather test ! -x /run/waffle-feed
 sudo -u waffle-weather test ! -r /run/waffle-feed/status.json
 ```
 
-Optional weather: `sudo systemctl enable --now waffle-weather.timer`. The first trigger is one second after boot (immediately if already past), then at :00, :15, :30 and :45 JST each hour. A separate restricted account sends coordinates and timezone to Open-Meteo over HTTPS. This discloses the request location and your public IP. Never put credentials in the configuration. The last valid forecast is marked stale after 20 minutes and removed after an hour or at local midnight. Errors, unsupported zone aliases and DST offset mismatches can suppress weather without stopping the clock.
+Optional weather: `sudo systemctl enable --now waffle-weather.timer`. The first trigger is one second after boot (immediately if already past), then at :00, :15, :30 and :45 JST each hour. A separate restricted account downloads the national AMeDAS map and the selected office forecast from JMA over HTTPS. Requests disclose your public IP, the observation timestamp and forecast office, not coordinates, station IDs or an API key. Never put credentials in the configuration.
+
+Temperature and humidity are quality-checked observations. The scene and condition summarize the primary forecast for that JST date. Rain probability covers the current six-hour interval (or the upcoming interval just after issue); missing forecast highs and lows show “—”. On failure, after 20 minutes or across JST midnight, 前回の情報 shows the original retrieval date and time. The same location’s last valid sample survives beyond an hour until a successful refresh. The clock works without a cache, including after reboot.
 
 Check `systemctl status waffle-collector@hermes waffle-display` and `systemctl list-timers waffle-weather.timer`. Verify the rows, then idle and resume. If unavailable, check profile/board coverage, database permissions, gateway freshness, Landlock and device names. If the display fails, check the active VT, logind session, Xorg paths and exact output modes. After changing configuration restart both services and run `sudo systemctl start waffle-weather.service` only if weather is desired.
 
@@ -187,6 +190,4 @@ Set `CHROME` to a sandboxed Chrome executable that can read and write a fresh te
 
 ## Credits
 
-The kiosk shows a non-interactive credit below the update time for current and last-known weather, not for demos or missing data.
-
-Weather data: [Open-Meteo](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)); values are rounded and codes are mapped to local artwork. Check the [API terms](https://open-meteo.com/en/terms) before use, especially for commercial installations. Code and original artwork: [MIT](LICENSE).
+Source: processed [Japan Meteorological Agency](https://www.jma.go.jp/) AMeDAS observations and forecasts. We select and round numeric values and group weather codes for original artwork and backgrounds. Credit is provided here, not on the ambient screen. See [JMA terms](https://www.jma.go.jp/jma/kishou/info/coment.html). Public Data License 1.0 (PDL1.0) does not apply to uncopyrightable facts such as numerical data; this exception does not generally cover text or images. Code and original artwork: [MIT](LICENSE).
