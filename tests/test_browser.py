@@ -1,6 +1,7 @@
 """Run against a fresh Chrome profile and synthetic pages only."""
 import argparse
 import base64
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -120,16 +121,36 @@ class Browser(unittest.TestCase):
                     self.assertIn('data-sky="rain"', dom)
                     self.assertIn('data-scene="night"', dom)
                     self.assertIn('M21 48l-4 9M34 48l-4 9M47 48l-4 9', dom)
+                    self.assertNotIn('前回の情報', dom)
                     if stage == 'failure':
-                        self.assertIn('前回の情報　2026/05/12 23:40 JST', dom)
+                        self.assertIn('id="updated">2026/05/12 23:40 JST 更新<', dom)
                         self.assertNotIn('今日の', dom)
                     else:
-                        self.assertNotIn('前回の情報', dom)
-                        self.assertIn('01:20 JST 更新' if shift else '23:40 JST 更新', dom)
+                        stamp_text = '01:20' if shift else '23:40'
+                        self.assertIn(f'id="updated">{stamp_text} JST 更新<', dom)
+
+    def test_weather_at_display_new_year(self):
+        self.cfg['timezone'] = 'Pacific/Auckland'
+        view = dashboard.demo(self.cfg, 'idle')
+        before = int(datetime.fromisoformat('2026-12-31T23:59:59+13:00').timestamp())
+        view.update(at=before, until=before+5, history=[], events=[])
+        dom = self.render(None, '''
+          window.addEventListener('load', () => {
+            const result = document.body.dataset;
+            result.before = $('updated').textContent;
+            render(snapshot.at + 1);
+            result.after = $('updated').textContent;
+          });
+        ''', view=view)
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('data-before="19:59 JST 更新"', dom)
+        self.assertIn('data-after="2026/12/31 19:59 JST 更新"', dom)
+        self.assertIn('>1 月 1 日　金曜日<', dom)
+        self.assertIn('>00:00<', dom)
 
     def test_weather_panel(self):
         for mode, age, update in [(None, 0, '17:42 JST 更新'),
-                                  (None, 1200, '前回の情報　2026/05/12 17:22 JST 更新'),
+                                  (None, 1200, '17:22 JST 更新'),
                                   (None, None, ''), ('idle', 0, '17:40 JST 更新　 /　 デモ')]:
             with self.subTest(mode=mode, age=age):
                 dom = self.render(mode, """
@@ -157,7 +178,7 @@ class Browser(unittest.TestCase):
         self.cfg.update(brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
                         avatars={'default': 'leaf.png', 'art': 'missing.png'})
         dom = self.render('busy', missing='missing.png', setup='Math.random=()=>0;')
-        for label in ['>💭 お返事を考え中<', '>🔥 タスクと格闘中<', '>Studio Inc.<', '17:42:00 JST',
+        for label in ['>💭 お返事を考え中<', '>🔥 タスクと格闘中<', '>Studio Inc.<', 'id="now">17:42:00<',
                       '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
             self.assertIn(label, dom)
         dom = self.render(None)
@@ -325,15 +346,16 @@ class Browser(unittest.TestCase):
     def test_busy(self):
         self.cfg.update(host='Studio', timezone='Pacific/Auckland', agents={'default': 'Leaf'})
         dom = self.render('busy')
-        for text in ['data-mode="A"', '>Studio<', '>Leaf<', '17:42:00 Pacific/Auckland', '>04:12<']:
+        for text in ['data-mode="A"', '>Studio<', '>Leaf<', 'id="now">17:42:00<', '>04:12<']:
             self.assertIn(text, dom)
 
     def test_title_as_plain_text(self):
         self.cfg['show_titles'] = True
         view = dashboard.demo(self.cfg, 'busy')
-        view['titles'][0] = status.encode_title('認証コード <b>token</b>')
+        view['titles'][0] = status.encode_title('JST 認証コード <b>token</b>')
         dom = self.render(None, view=view)
-        self.assertIn('>認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
+        self.assertIn('>JST 認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
+        self.assertIn('id="now">17:42:00<', dom)
 
     def test_missing_row_during_work_and_expiry(self):
         self.cfg['show_titles'] = True
@@ -516,7 +538,7 @@ class Browser(unittest.TestCase):
           document.body.dataset.recovered=[$('temp').textContent,$('updated').textContent].join('|');
         ''')
         self.assert_weather(dom, '晴れ', '19°', '—', '60%', '0%')
-        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', 'data-retained="雪"',
+        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="17:42 JST 更新　 /　 デモ"', 'data-retained="雪"',
                      'data-recovered="16|17:42 JST 更新']:
             self.assertIn(text, dom)
 
@@ -529,7 +551,7 @@ class Browser(unittest.TestCase):
           }
           receiveWeather(null,at);render(at);
         ''', reduced=True)
-        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>雪<', '前回の情報']:
+        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>雪<', 'id="updated">17:42 JST 更新　 /　 デモ<']:
             self.assertIn(label, dom)
 
     def test_phases_and_busy_return(self):

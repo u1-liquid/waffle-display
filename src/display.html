@@ -256,10 +256,9 @@ function chart(canvas, history, index, color, now, scale = 100) {
   ctx.stroke();
 }
 
-let weather = null, lost = false, snapshot = cfg.demo, seen = 0;
+let weather = null, snapshot = cfg.demo, seen = 0;
 
 function receiveWeather(data, now) {
-  lost = true;
   if (!Array.isArray(data) || data.length !== 8) return;
   const [at,temp,humidity,code,hi,lo,rain,failed] = data;
   const degrees = v => Number.isFinite(v) && v >= -90 && v <= 65;
@@ -267,7 +266,6 @@ function receiveWeather(data, now) {
     || ![hi,lo].every(v => v === null || degrees(v)) || (hi !== null && lo !== null && hi < lo)
     || !integer(humidity,100) || !integer(rain,100) || typeof failed !== 'boolean') return;
   weather = data;
-  lost = failed;
 }
 
 function showWeather(now, idle) {
@@ -289,10 +287,11 @@ function showWeather(now, idle) {
   text('low', lo != null ? degrees(lo) + '°' : '—');
   text('humidity', weather ? humidity + '%' : '');
   text('chance', weather ? rain + '%' : '');
-  const dateAt = weather && weatherDate.format(at * 1000);
-  const stale = lost || now - at >= 1200 || dateAt !== weatherDate.format(now * 1000);
-  const stamp = weather && `${weatherTime.format(at * 1000)} ${cfg.demo ? zone : 'JST'}`;
-  const update = weather ? `${stale ? '前回の情報　' + dateAt + ' ' : ''}${stamp} 更新` : '';
+  let update = '';
+  if (weather) {
+    const prefix = day(at) === day(now) ? '' : weatherDate.format(at * 1000) + ' ';
+    update = `${prefix}${weatherTime.format(at * 1000)} ${cfg.demo ? zone : 'JST'} 更新`;
+  }
   text('updated', cfg.demo ? (update ? `${update}　 /　 デモ` : 'デモ') : update);
 }
 
@@ -303,7 +302,7 @@ function render(now = Date.now() / 1000) {
   const hour = Number(clock(now).slice(0, 2));
   document.body.dataset.mode = idle ? 'C' : 'A';
   document.body.dataset.scene = hour < 5 || hour >= 19 ? 'night' : hour < 8 ? 'dawn' : hour < 16 ? 'day' : 'dusk';
-  text('now', formatter.format(now * 1000) + ' ' + zone);
+  text('now', formatter.format(now * 1000));
   const parts = Object.fromEntries(date.formatToParts(now * 1000).map(p => [p.type, p.value]));
   text('date', `${parts.month} 月 ${parts.day} 日　${parts.weekday}`);
   text('clock', clock(now));
@@ -402,7 +401,6 @@ function refresh() {
   link.onload=link.onerror=event=>{
     if(link!==pending) return;
     snapshot = null;
-    lost = true;
     try{
       if(event.type==='load'){
         const raw=getComputedStyle(document.documentElement).getPropertyValue('--feeds').trim();
