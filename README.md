@@ -30,13 +30,15 @@ install -m 0600 examples/config.example.json "$HOME/waffle-settings/config.json"
 stat -c '%U %a %n' "$HOME/waffle-settings" "$HOME/waffle-settings/config.json"
 ```
 
-Verify your ownership and modes `700` and `600`. Edit the copy and pass its path with `--config` to preview the labels. Fields through `show_titles` in the example are required. Duplicate and unknown keys are rejected. The last five settings are optional:
+Verify your ownership and modes `700` and `600`. Edit the copy and pass its path with `--config` to preview the labels. The display is Japanese only. Remove `locale` from older configurations: `ja` and `en` are accepted but ignored; all other values, including `null`, are rejected. Names, titles and the configured time zone are unchanged.
 
-- `locale`: `en` (default) or `ja` for Japanese dates, activity and weather. A Japanese row can say 待機中 when data is unavailable; only the landscape indicates confirmed idle. `brand` defaults to `Waffle Display` (1–24 characters: letters, digits, spaces, `.`, `&`, `_`, `-`; not blank).
+Fields through `show_titles` in the example are required. Duplicate and unknown keys are rejected. The remaining fields are optional:
+
+- `brand` defaults to `Waffle Display` (1–24 characters: letters, digits, spaces, `.`, `&`, `_`, `-`; not blank).
 - `avatars`: `{}` by default. Map visible profile IDs to local PNG names, e.g. `{"editor":"leaf.png"}`. Use 1–63 ASCII letters, digits, `_` or `-`, starting with a letter or digit, then `.png`. Install trusted regular files under `/etc/waffle/avatars` (root-owned directory `0750` and files `0640`, group `waffle-kiosk`, no symlinks). Missing or unreadable images leave initials. A preview with these names can load the corresponding local files; keep them private. The `file:` image policy is not a directory access control.
 - `display`: an unused local X display `:0`–`:999` without extra leading zeroes (default `:90`). `outputs`: a nonempty map of all connected XRandR names to supported refresh rates in Hz (1–1000, decimals allowed; default `{"DP-1":60}`). Names start with an ASCII letter or digit and may also contain `-`, `_`, `.` (63 characters maximum).
 
-Choose an IANA zone supported by **both** Python `zoneinfo` and the display browser's `Intl`. Their timezone data can differ. Open the preview in the target browser: if it says “Unsupported time zone”, update the browser or choose a shared zone appropriate for the location. Regenerate the preview or reinstall the corrected configuration and restart the collector and display. The clock does not fall back to UTC or the host zone.
+Choose an IANA zone supported by **both** Python `zoneinfo` and the display browser's `Intl`. Their timezone data can differ. Open the preview in the target browser: if it says “未対応のタイムゾーン” (unsupported time zone), update the browser or choose a shared zone appropriate for the location. Regenerate the preview or reinstall the corrected configuration and restart the collector and display. The clock does not fall back to UTC or the host zone.
 
 - `host` and `location` are display labels, not network destinations. Use non-sensitive labels (1–18 letters, digits, spaces, underscores or hyphens). Set `latitude` (−90 to 90), `longitude` (−180 to 180) and `timezone` (IANA, e.g. `Asia/Tokyo`) together. The clock, date, daily totals and forecast use that zone. Local phases start at 05:00, 08:00, 16:00 and 19:00, not astronomical sunrise. Rain and snow animate unless reduced motion is requested.
 - `agents` maps one to five exact gateway profile names to display labels, in row order. `other_profiles` lists additional served profiles that count towards activity without getting a row. Together they must match the running gateway exactly. `boards` lists named boards under `~/.hermes/kanban/boards`; the root `~/.hermes/kanban.db` is always read. Use `[]` for no additional boards.
@@ -47,7 +49,7 @@ Choose an IANA zone supported by **both** Python `zoneinfo` and the display brow
 
 `CRON` marks a running job on its profile's row, alongside any other activity. `×2` means two jobs are running. Cron alone brings back Mission Control. Ambient needs 60 continuous seconds of confirmed idle after work ends.
 
-While jobs run under `other_profiles`, the heading shows their combined count (e.g. `Other CRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row reads `Unknown` in English or `待機中` in Japanese. The row label alone does not confirm inactivity. An expired sample clears job markers and titles and shows `Unavailable` (`確認不可`) in the footer.
+While jobs run under `other_profiles`, the heading shows their combined count (e.g. `表示外のCRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row can read `待機中`; only the landscape confirms inactivity. An expired sample clears job markers and titles and shows `確認不可` (unavailable) in the footer.
 
 The collector reads `cron/executions.db` under each profile home, including `other_profiles`. A home without cron history needs no ledger. Only started, unfinished `running` attempts with a matching live Linux process and less than two hours since the last progress update (or claim if no update) count. Claims and finished jobs do not count. An unreadable ledger, uncertain process identity, stalled run or unresolved handoff prevents confirmed idle. Gateway counts can overlap the roster; do not add them together.
 
@@ -57,7 +59,7 @@ To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garde
 
 The panel shows the three newest events in the past 24 hours: Kanban claims and completions, plus actual `CRON` starts, completions and failures. At the same instant, endings come first. A scheduled time or claim alone is not a cron start. Cron history does not wake Ambient, trigger a completion notice or change Kanban totals.
 
-Kanban uses the event's exact task and run, not the current assignee. Cron uses the profile that owns the ledger. Roster members use their `agents` names. For a profile in `other_profiles`, optionally add `"activity_aliases": {"helper": "Garden team"}` to the private configuration. Use only nonblank labels of 1–18 letters, digits, spaces, underscores or hyphens. Aliases are visible even with titles off. Without an alias the label is `Other member`; an unresolved owner appears as `Agent`.
+Kanban uses the event's exact task and run, not the current assignee. Cron uses the profile that owns the ledger. Roster members use their `agents` names. For a profile in `other_profiles`, optionally add `"activity_aliases": {"helper": "Garden team"}` to the private configuration. Use only nonblank labels of 1–18 letters, digits, spaces, underscores or hyphens. Aliases are visible even with titles off. Without an alias the label is `他のメンバー` (other member); an unresolved owner appears as `担当不明` (unknown owner).
 
 **On a private screen only**, `show_titles: true` also displays the matching task's current title or the configured cron name, up to 48 plain-text characters. Long lines are shortened to fit. With titles off (default), or without a valid title or mapping, only the time, owner, action and applicable `CRON` marker appear.
 
@@ -184,5 +186,7 @@ systemd-analyze verify --generators=no --man=no deploy/waffle-collector@.service
 Set `CHROME` to a sandboxed Chrome executable that can read and write a fresh temporary directory. Tests use synthetic SQLite, socket and HTTPS inputs and disposable browser profiles. They do not exercise a physical seat or prove compatibility with a particular live Hermes installation.
 
 ## Credits
+
+The kiosk shows a non-interactive credit below the update time for current and last-known weather, not for demos or missing data.
 
 Weather data: [Open-Meteo](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)); values are rounded and codes are mapped to local artwork. Check the [API terms](https://open-meteo.com/en/terms) before use, especially for commercial installations. Code and original artwork: [MIT](LICENSE).

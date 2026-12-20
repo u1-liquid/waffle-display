@@ -1,54 +1,108 @@
 <!doctype html>
-<html lang="LANGUAGE"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Waffle Display</title>
-<style>/*STYLE*/</style>
-<body data-mode="A"><section>
-<header><b><span id="host"></span>　<small> /　HERMES</small></b><time id="now"></time><small id="company"></small></header>
-<main><div><h1><em id="active"></em><small id="total"></small></h1><div id="roster"></div></div>
-<aside><small id="machine"></small>
-<div class="pair">CPU<strong id="cpu"></strong></div><canvas width="500" height="80"></canvas>
-<div class="pair"><span id="memLabel"></span><strong class="memory" id="memory"></strong></div><canvas width="500" height="70"></canvas>
-<div class="pair" id="rates"><div><span id="rxLabel"></span> <b id="rx"></b></div><div><span id="txLabel"></span> <b id="tx"></b></div></div>
-<canvas id="network" width="500" height="80"></canvas>
-<hr><small id="recent"></small><div id="events"></div></aside></main>
-<div id="landscape"><svg id="sky" width="1920" height="1080" aria-hidden="true"><!--LANDSCAPE--></svg>
-<small id="date"></small><div id="clock"></div>
-<div id="weather"><div class="line"><div class="unit"><span id="temp"></span><sup>°C</sup></div>
-<div class="place"><svg id="glyph" viewBox="0 0 64 64" aria-hidden="true"><path/></svg><div id="condition"></div><span id="place"></span></div></div>
-<div class="nums"><div><label id="highLabel"></label><span id="high"></span></div><div><label id="lowLabel"></label><span id="low"></span></div>
-<div><label id="humidityLabel"></label><span id="humidity"></span></div><div><label id="chanceLabel"></label><span id="chance"></span></div></div>
-<div id="updated"></div></div></div>
-<footer><span id="brand"></span><span id="counts"></span><span id="signal"></span></footer>
-<div id="notice" hidden></div></section>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <title>Waffle Display</title>
+  <style>/*STYLE*/</style>
+</head>
+<body data-mode="A">
+  <section>
+    <header>
+      <b><span id="host"></span>　<small> /　HERMES</small></b>
+      <time id="now"></time>
+      <small id="company"></small>
+    </header>
+    <main>
+      <div>
+        <h1>いまの作業　<em id="active"></em><small id="total"></small></h1>
+        <div id="roster"></div>
+      </div>
+      <aside>
+        <small><span id="machine"></span>　/　過去 10 分</small>
+        <div class="pair">CPU<strong id="cpu"></strong></div>
+        <canvas width="500" height="80"></canvas>
+        <div class="pair">メモリ<strong class="memory" id="memory"></strong></div>
+        <canvas width="500" height="70"></canvas>
+        <div class="pair" id="rates">
+          <div><span>受信</span> <b id="rx"></b></div>
+          <div><span>送信</span> <b id="tx"></b></div>
+        </div>
+        <canvas id="network" width="500" height="80" aria-label="過去10分の受信・送信速度"></canvas>
+        <hr>
+        <small>最近の動き</small>
+        <div id="events"></div>
+      </aside>
+    </main>
+    <div id="landscape">
+      <svg id="sky" width="1920" height="1080" aria-hidden="true"><!--LANDSCAPE--></svg>
+      <small id="date"></small>
+      <div id="clock"></div>
+      <div id="weather">
+        <div class="line">
+          <div class="unit"><span id="temp"></span><sup>°C</sup></div>
+          <div class="place">
+            <svg id="glyph" viewBox="0 0 64 64" aria-hidden="true"><path/></svg>
+            <div id="condition"></div>
+            <span id="place"></span>
+          </div>
+        </div>
+        <div class="nums">
+          <div><label>最高</label><span id="high"></span></div>
+          <div><label>最低</label><span id="low"></span></div>
+          <div><label>湿度</label><span id="humidity"></span></div>
+          <div><label>今日の最大降水確率</label><span id="chance"></span></div>
+        </div>
+        <div id="updated"></div>
+        <small id="credit" hidden inert>
+          <a href="https://open-meteo.com/">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>（加工）
+        </small>
+      </div>
+    </div>
+    <footer>
+      <span id="brand"></span>
+      <span id="counts"></span>
+      <span id="signal"></span>
+    </footer>
+    <div id="notice" hidden></div>
+  </section>
+
 <script>
 'use strict';
-const cfg=/*SETTINGS*/;
-const $=id=>document.getElementById(id), text=(id,v)=>$(id).textContent=v;
-const {names,timezone:timeZone}=cfg;
-const ja=document.documentElement.lang==='ja', zone=ja&&timeZone==='Asia/Tokyo'?'JST':timeZone;
-let formatter,date;
-try{
-  formatter=new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-  date=new Intl.DateTimeFormat(ja?'ja-JP':'en-GB',{timeZone,dateStyle:'full'});
-}catch(error){
-  if(!(error instanceof RangeError)) throw error;
+
+const cfg = /*SETTINGS*/;
+const $ = id => document.getElementById(id);
+const text = (id, value) => $(id).textContent = value;
+const {names, timezone: timeZone} = cfg;
+const zone = timeZone === 'Asia/Tokyo' ? 'JST' : timeZone;
+let formatter, date;
+try {
+  formatter = new Intl.DateTimeFormat('ja-JP', {
+    timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  });
+  date = new Intl.DateTimeFormat('ja-JP', {timeZone, dateStyle: 'full'});
+} catch (error) {
+  if (!(error instanceof RangeError)) throw error;
 }
-const clock=t=>formatter.format(t*1000).slice(0,5), day=t=>date.format(t*1000);
-function resize(){document.querySelector('section').style.transform=`scale(${Math.min(innerWidth/1920,innerHeight/1080)})`;}
-resize();addEventListener('resize',resize);
-document.title=cfg.host;
-text('host',cfg.host);text('company',cfg.brand);text('place',cfg.location);
-text('machine',cfg.host.toUpperCase()+'　/　'+(ja?'過去 10 分':'LAST 10 MIN'));
-$('active').before(ja?'いまの作業　':'Working　');text('memLabel',ja?'メモリ':'Memory');
-const receive=ja?'受信':'RX', send=ja?'送信':'TX';
-text('rxLabel',receive);text('txLabel',send);
-$('network').setAttribute('aria-label',ja?'過去10分の受信・送信速度':'Receive and send rates over the last 10 minutes');
-text('recent',ja?'最近の動き':'RECENT ACTIVITY');
-if(!ja) text('notice','Task completed');
-text('highLabel',ja?'最高':'High');text('lowLabel',ja?'最低':'Low');
-text('humidityLabel',ja?'湿度':'Humidity');text('chanceLabel',ja?'今日の最大降水確率':'Max precip.');
-const statuses={turn:'Active turn',gateway:'Gateway active',task:'Running task',idle:'Idle',cron:'CRON'};
+const clock = t => formatter.format(t * 1000).slice(0, 5);
+const day = t => date.format(t * 1000);
+
+function resize() {
+  const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
+  document.querySelector('section').style.transform = `scale(${scale})`;
+}
+resize();
+addEventListener('resize', resize);
+document.title = cfg.host;
+text('host', cfg.host);
+text('machine', cfg.host.toUpperCase());
+text('company', cfg.brand);
+text('place', cfg.location);
+for (const type of ['click', 'auxclick']) {
+  $('credit').addEventListener(type, event => event.preventDefault());
+}
+
 const phrases={
   turn:['お返事を考え中','お返事を準備中','答えを練ってます','お返事を組み立て中','言葉を選んでます',
         'お返事を思案中','お答えをまとめ中','お返事をこねこね中','知恵を絞ってます','お答えを考えてます'],
@@ -66,10 +120,10 @@ const phrases={
 };
 const icons={turn:'💭',gateway:'⚙️',task:'🔥',cron:'⏰',idle:'☕',missing:'☕'};
 const pick=choices=>choices[Math.floor(Math.random()*choices.length)];
-const activity=[];
-function activityLabels(s){
+const activity = [];
+
+function activityLabels(s) {
   const states=names.map((_,i)=>s?.rows[i]?.[0]??'missing');
-  if(!ja) return states.map(state=>statuses[state]??'Unknown');
   // 後ろの行でも状態が変わらなければ、先にその文言を確保する。
   const used=new Set();
   states.forEach((state,i)=>{
@@ -79,15 +133,18 @@ function activityLabels(s){
     if(activity[i]?.state!==state){
       const choices=phrases[state].filter(label=>!used.has(label));
       const label=state==='missing'?choices[0]:pick(choices);
-      activity[i]={state,label};used.add(label);
+      activity[i] = {state, label};
+      used.add(label);
     }
     return `${icons[state]} ${activity[i].label}`;
   });
 }
-const rows=names.map((name,i)=>{
+
+const rows = names.map((name, i) => {
   const row=document.createElement('article');
   for(const tag of ['i','b','span','time','small']) row.append(document.createElement(tag));
-  row.children[0].textContent=[...name][0];row.children[1].textContent=name;
+  row.children[0].textContent = [...name][0];
+  row.children[1].textContent = name;
   row.style.setProperty('--color',['#7474a8','#416f74','#976259','#926383','#556f99'][i]);
   if(cfg.avatars[i]){
     const avatar=new Image();
@@ -95,9 +152,11 @@ const rows=names.map((name,i)=>{
     avatar.onload=()=>row.children[0].replaceChildren(avatar);
     avatar.src='file:///etc/waffle/avatars/'+encodeURIComponent(cfg.avatars[i]);
   }
-  $('roster').append(row);return row;
+  $('roster').append(row);
+  return row;
 });
-function svg(parent,tag,attrs){
+
+function svg(parent, tag, attrs) {
   const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
   for(const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
   parent.append(node);
@@ -108,14 +167,17 @@ for(const layer of document.querySelectorAll('.fall')){
   const group=layer.firstElementChild,dx=layer.parentNode.id==='rain'?324:0;
   for(const [x,y] of [[1920,0],[dx,-1080],[dx?dx-1920:1920,-1080]]) svg(layer,'use',{href:'#'+group.id,x,y});
 }
-const conditions=new Map();
-for(const [codes,en,jp,sky] of [
-  [[0],'Clear','快晴','clear'],[[1],'Clear','晴れ','clear'],[[2],'Partly cloudy','晴れ時々曇り','part'],
-  [[3],'Overcast','曇り','cloud'],[[45,48],'Fog','霧','fog'],[[51,53,55],'Drizzle','霧雨','rain'],
-  [[56,57,66,67],'Freezing rain','着氷性の雨','rain'],[[61,63,65],'Rain','雨','rain'],
-  [[71,73,75,77],'Snow','雪','snow'],[[80,81,82],'Showers','にわか雨','rain'],
-  [[85,86],'Snow showers','にわか雪','snow'],[[95],'Thunderstorm','雷雨','storm'],[[96,99],'Storm with hail','ひょう・雷雨','storm']
-]) for(const code of codes) conditions.set(code,[ja?jp:en,sky]);
+
+const conditions = new Map();
+for (const [codes, label, sky] of [
+  [[0], '快晴', 'clear'], [[1], '晴れ', 'clear'], [[2], '晴れ時々曇り', 'part'],
+  [[3], '曇り', 'cloud'], [[45, 48], '霧', 'fog'], [[51, 53, 55], '霧雨', 'rain'],
+  [[56, 57, 66, 67], '着氷性の雨', 'rain'], [[61, 63, 65], '雨', 'rain'],
+  [[71, 73, 75, 77], '雪', 'snow'], [[80, 81, 82], 'にわか雨', 'rain'],
+  [[85, 86], 'にわか雪', 'snow'], [[95], '雷雨', 'storm'], [[96, 99], 'ひょう・雷雨', 'storm']
+]) {
+  for (const code of codes) conditions.set(code, [label, sky]);
+}
 const cloud='M17 40a11 11 0 0 1 0-22a15 15 0 0 1 29 3a10 10 0 1 1 2 19Z';
 const glyphs={cloud,part:cloud+'M45 8a10 10 0 0 1 13 13',fog:'M10 20H48M16 32H55M8 44H44',
   rain:cloud+'M21 48l-4 9M34 48l-4 9M47 48l-4 9',storm:cloud+'M33 31L21 48H33L28 60L46 42H34L39 31',
@@ -124,11 +186,14 @@ const glyphs={cloud,part:cloud+'M45 8a10 10 0 0 1 13 13',fog:'M10 20H48M16 32H55
   moon:'M41 7A26 26 0 1 0 57 44A27 27 0 0 1 41 7Z'};
 const integer=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
 const count=v=>v===null||integer(v,999999),pct=v=>v===null||integer(v,100);
-const eventKinds=['claimed','completed','cron_started','cron_completed','cron_failed'];
 const validAlias=v=>typeof v==='string'&&v.trim().length>0&&/^[\p{L}\p{N}_ -]{1,18}$/u.test(v);
 const validOwner=v=>v===null||v===-1||integer(v,names.length-1)||validAlias(v);
-const eventActions=ja?{claimed:'作業を受領',completed:'作業を完了',cron_started:'開始',cron_completed:'完了',cron_failed:'失敗'}
-  :{claimed:'claimed',completed:'completed',cron_started:'started',cron_completed:'completed',cron_failed:'failed'};
+const eventActions = {
+  claimed: '作業を受領', completed: '作業を完了',
+  cron_started: '開始', cron_completed: '完了', cron_failed: '失敗'
+};
+const eventKinds = Object.keys(eventActions);
+
 function valid(s){
   return s && ['idle','busy','unknown'].includes(s.state) && ['A','C'].includes(s.mode)
     && Number.isFinite(s.at)&&s.at>0&&Number.isFinite(s.until)&&s.until<=s.at+5&&count(s.gateway)
@@ -142,9 +207,12 @@ function valid(s){
     && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&(e.length===3||e.length===4)
       &&integer(e[0],s.at)&&validOwner(e[1])&&eventKinds.includes(e[2])
       &&(e.length===3||e[3]===null||typeof e[3]==='string'&&e[3].length<=256))
-    && Array.isArray(s.history)&&s.history.length<=301&&s.history.every(p=>Array.isArray(p)&&p.length===5&&integer(p[0],s.at)&&pct(p[1])&&pct(p[2])&&p.slice(3).every(n=>n===null||integer(n,99999999999)));
+    && Array.isArray(s.history) && s.history.length <= 301
+    && s.history.every(p => Array.isArray(p) && p.length === 5 && integer(p[0], s.at)
+      && pct(p[1]) && pct(p[2]) && p.slice(3).every(n => n === null || integer(n, 99999999999)));
 }
-function sessionTitle(encoded){
+
+function sessionTitle(encoded) {
   if(typeof encoded!=='string'||encoded.length>256||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return '';
   try{
     const raw=atob(encoded);
@@ -152,96 +220,143 @@ function sessionTitle(encoded){
     const title=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Uint8Array.from(raw,c=>c.charCodeAt(0)));
     if([...title].length>48||title.trim()!==title||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(title.replaceAll('\u200d',''))) return '';
     return title.replace(/[\u200d\ufe00-\ufe0f]/gu,'').trim()?title:'';
-  }catch{return '';}
+  } catch {
+    return '';
+  }
 }
-function rate(n){
-  if(n==null) return '—';
-  let unit=0;while(n>=1000){n/=1000;unit++;}
-  return n.toFixed(unit&&n<100?1:0)+' '+['B','KB','MB','GB'][unit]+'/s';
+
+function rate(n) {
+  if (n == null) return '—';
+  let unit = 0;
+  while (n >= 1000) {
+    n /= 1000;
+    unit++;
+  }
+  return n.toFixed(unit && n < 100 ? 1 : 0) + ' ' + ['B', 'KB', 'MB', 'GB'][unit] + '/s';
 }
-function chart(canvas,history,index,color,now,scale=100){
-  const ctx=canvas.getContext('2d'),h=canvas.height;
-  if(index!==4) ctx.clearRect(0,0,500,h);
-  ctx.setLineDash(index===4?[6,4]:[]);ctx.strokeStyle=color;ctx.lineWidth=3;ctx.lineJoin='round';
-  let last=null;ctx.beginPath();
-  for(const point of history){
-    const value=point[index],x=500-(now-point[0])*500/600,y=h-3-value*(h-6)/scale;
-    if(value==null){last=null;continue;}
-    if(last===null||point[0]-last>4) ctx.moveTo(x,y);else ctx.lineTo(x,y);
-    last=point[0];
+
+function chart(canvas, history, index, color, now, scale = 100) {
+  const ctx = canvas.getContext('2d'), h = canvas.height;
+  if (index !== 4) ctx.clearRect(0, 0, 500, h);
+  ctx.setLineDash(index === 4 ? [6, 4] : []);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  let last = null;
+  ctx.beginPath();
+  for (const point of history) {
+    const value = point[index];
+    if (value == null) {
+      last = null;
+      continue;
+    }
+    const x = 500 - (now - point[0]) * 500 / 600;
+    const y = h - 3 - value * (h - 6) / scale;
+    if (last === null || point[0] - last > 4) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+    last = point[0];
   }
   ctx.stroke();
 }
-let weather=null,lost=false,snapshot=cfg.demo,seen=0;
-function receiveWeather(data,now){
+
+let weather = null, lost = false, snapshot = cfg.demo, seen = 0;
+
+function receiveWeather(data, now) {
   lost=true;
   if(!Array.isArray(data)||data.length!==7) return;
   const [at,temp,humidity,code,hi,lo,rain]=data;
   if(!integer(at,now)||now-at>=3600||day(at)!==day(now)||!conditions.has(code)
     ||![temp,hi,lo].every(v=>Number.isFinite(v)&&v>=-90&&v<=65)||hi<lo
     ||!integer(humidity,100)||!integer(rain,100)) return;
-  weather=data;lost=false;
+  weather = data;
+  lost = false;
 }
-function showWeather(now,idle){
-  const scene=$('landscape');
-  if(weather&&(now<weather[0]||now-weather[0]>=3600||day(now)!==day(weather[0]))) weather=null;
-  if(!idle||!weather) delete scene.dataset.sky;
-  if(!idle) return;
-  const [at,temp,humidity,code,hi,lo,rain]=weather||[];
-  const [label,sky]=conditions.get(code)||[ja?'天気を取得できません':'Forecast unavailable'];
-  if(sky) scene.dataset.sky=sky;
-  $('glyph').firstElementChild.setAttribute('d',glyphs[sky==='clear'&&document.body.dataset.scene==='night'?'moon':sky]||'');
-  const degrees=v=>String(Number(v.toFixed(1))).replace('-','−');
-  text('condition',label);text('temp',weather?degrees(temp):'');
-  text('high',weather?degrees(hi)+'°':'');text('low',weather?degrees(lo)+'°':'');
-  text('humidity',weather?humidity+'%':'');text('chance',weather?rain+'%':'');
-  const source=cfg.demo?(ja?'デモ':'Demo'):'Open-Meteo';
-  const stale=lost||now-at>=1200?(ja?'前回の情報　':'Last known · '):'';
-  text('updated',weather?`${stale}${clock(at)} ${zone}${ja?' 更新':''}　 /　 ${source}`:source);
+
+function showWeather(now, idle) {
+  const scene = $('landscape');
+  if (weather && (now < weather[0] || now - weather[0] >= 3600 || day(now) !== day(weather[0]))) {
+    weather = null;
+  }
+  $('credit').hidden = !idle || !weather || !!cfg.demo;
+  if (!idle || !weather) delete scene.dataset.sky;
+  if (!idle) return;
+
+  const [at, temp, humidity, code, hi, lo, rain] = weather || [];
+  const [label, sky] = conditions.get(code) || ['天気を取得できません'];
+  if (sky) scene.dataset.sky = sky;
+  const glyph = sky === 'clear' && document.body.dataset.scene === 'night' ? 'moon' : sky;
+  $('glyph').firstElementChild.setAttribute('d', glyphs[glyph] || '');
+  const degrees = v => String(Number(v.toFixed(1))).replace('-', '−');
+  text('condition', label);
+  text('temp', weather ? degrees(temp) : '');
+  text('high', weather ? degrees(hi) + '°' : '');
+  text('low', weather ? degrees(lo) + '°' : '');
+  text('humidity', weather ? humidity + '%' : '');
+  text('chance', weather ? rain + '%' : '');
+  const stale = lost || now - at >= 1200 ? '前回の情報　' : '';
+  const update = weather ? `${stale}${clock(at)} ${zone} 更新` : '';
+  text('updated', cfg.demo ? (update ? `${update}　 /　 デモ` : 'デモ') : update);
 }
-function render(now=Date.now()/1000){
-  const s=valid(snapshot)&&snapshot.at<=now&&now<snapshot.until?snapshot:null;
-  const idle=s?.mode==='C'&&s.state==='idle'&&s.gateway===0&&s.rows.every(r=>r?.[0]==='idle')&&s.today!==null&&s.waiting!==null;
-  const hour=Number(clock(now).slice(0,2));
-  document.body.dataset.mode=idle?'C':'A';document.body.dataset.scene=hour<5||hour>=19?'night':hour<8?'dawn':hour<16?'day':'dusk';
-  text('now',formatter.format(now*1000)+' '+zone);
-  const parts=Object.fromEntries(date.formatToParts(now*1000).map(p=>[p.type,p.value]));
-  text('date',ja?`${parts.month} 月 ${parts.day} 日　${parts.weekday}`:day(now));
-  text('clock',clock(now));showWeather(now,idle);
-  text('active',s?.rows.filter(r=>r&&r[0]!=='idle').length||(s?.rows.every(Boolean)?'0':'—'));
-  const other=s?.other_cron?` · ${ja?'表示外のCRON':'Other CRON'} ×${s.other_cron}`:'';
-  text('total',` / ${names.length} agents${other}`);
+
+function render(now = Date.now() / 1000) {
+  const s = valid(snapshot) && snapshot.at <= now && now < snapshot.until ? snapshot : null;
+  const idle = s?.mode === 'C' && s.state === 'idle' && s.gateway === 0
+    && s.rows.every(r => r?.[0] === 'idle') && s.today !== null && s.waiting !== null;
+  const hour = Number(clock(now).slice(0, 2));
+  document.body.dataset.mode = idle ? 'C' : 'A';
+  document.body.dataset.scene = hour < 5 || hour >= 19 ? 'night' : hour < 8 ? 'dawn' : hour < 16 ? 'day' : 'dusk';
+  text('now', formatter.format(now * 1000) + ' ' + zone);
+  const parts = Object.fromEntries(date.formatToParts(now * 1000).map(p => [p.type, p.value]));
+  text('date', `${parts.month} 月 ${parts.day} 日　${parts.weekday}`);
+  text('clock', clock(now));
+  showWeather(now, idle);
+
+  text('active', s?.rows.filter(r => r && r[0] !== 'idle').length || (s?.rows.every(Boolean) ? '0' : '—'));
+  const other = s?.other_cron ? ` · 表示外のCRON ×${s.other_cron}` : '';
+  text('total', ` / ${names.length} 人${other}`);
   const labels=activityLabels(s);
   rows.forEach((el,i)=>{
-    const r=s?.rows[i],busy=r&&r[0]!=='idle';el.classList.toggle('quiet',!busy);
+    const r = s?.rows[i], busy = r && r[0] !== 'idle';
+    el.classList.toggle('quiet', !busy);
     const jobs=s?.cron[i];
     let label=labels[i];
     if(jobs){
-      if(r[0]!=='cron') label+=' + CRON';
-      else if(ja) label+=' CRON';
+      label += r[0] === 'cron' ? ' CRON' : ' + CRON';
       if(jobs>1) label+=` ×${jobs}`;
     }
-    el.children[2].classList.toggle('counted',ja&&jobs>1);
+    el.children[2].classList.toggle('counted', jobs > 1);
     el.children[2].textContent=label;
     const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
-    el.children[3].textContent=t===null?'—':t>=604800?(ja?'7日以上':'7d+'):(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+    el.children[3].textContent = t === null ? '—' : t >= 604800 ? '7日以上' :
+      (t >= 3600 ? Math.floor(t / 3600) + ':' : '') +
+      String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
     const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
     const turn=show&&r?.[0]==='turn'&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
     const job=show&&jobs&&Array.isArray(s.cron_titles)&&s.cron_titles.length===names.length?sessionTitle(s.cron_titles[i]):'';
     el.children[4].textContent=[turn,job].filter(Boolean).join(' · ');
   });
-  const history=s?.history??[],latest=history.at(-1),value=i=>latest?.[i]==null?'—':latest[i]+'%';
-  text('cpu',value(1));text('memory',value(2));const rx=rate(latest?.[3]),tx=rate(latest?.[4]);text('rx',rx);text('tx',tx);
-  const scale=Math.max(1,...history.map(p=>Math.max(p[3]??0,p[4]??0)));
-  const [cpu,mem,net]=document.querySelectorAll('canvas');
-  chart(cpu,history,1,'#babaff',now);chart(mem,history,2,'#9cdacf',now);
-  chart(net,history,3,'#86ceff',now,scale);chart(net,history,4,'#ffbe89',now,scale);
-  const list=$('events');list.replaceChildren();
+
+  const history = s?.history ?? [], latest = history.at(-1);
+  const value = i => latest?.[i] == null ? '—' : latest[i] + '%';
+  const rx = rate(latest?.[3]), tx = rate(latest?.[4]);
+  text('cpu', value(1));
+  text('memory', value(2));
+  text('rx', rx);
+  text('tx', tx);
+  const scale = Math.max(1, ...history.map(p => Math.max(p[3] ?? 0, p[4] ?? 0)));
+  const [cpu, mem, net] = document.querySelectorAll('canvas');
+  chart(cpu, history, 1, '#babaff', now);
+  chart(mem, history, 2, '#9cdacf', now);
+  chart(net, history, 3, '#86ceff', now, scale);
+  chart(net, history, 4, '#ffbe89', now, scale);
+
+  const list = $('events');
+  list.replaceChildren();
   for(const event of s?.events??[]){
     const [when,who,kind]=event;
     const p=document.createElement('p'),line=document.createElement('span'),time=document.createElement('small');
     line.className='ev';
-    time.textContent=(day(now)===day(when)?'':ja?'昨日 ':'Prev ')+clock(when);
+    time.textContent = (day(now) === day(when) ? '' : '昨日 ') + clock(when);
     line.append(time);
     if(kind.startsWith('cron_')){
       const tag=document.createElement('b');
@@ -250,7 +365,8 @@ function render(now=Date.now()/1000){
     }
     const owner=document.createElement('span'),action=document.createElement('span');
     owner.className='who';
-    owner.textContent=who===null?(ja?'担当不明':'Agent'):who===-1?(ja?'他のメンバー':'Other member'):typeof who==='string'?who:names[who];
+    owner.textContent = who === null ? '担当不明' : who === -1 ? '他のメンバー' :
+      typeof who === 'string' ? who : names[who];
     action.className=kind==='cron_failed'?'act failed':'act';
     action.textContent=eventActions[kind];
     line.append(owner,action);
@@ -264,26 +380,31 @@ function render(now=Date.now()/1000){
     list.append(p);
   }
   if(!list.childElementCount) list.textContent='—';
-  text('brand',idle?`CPU ${value(1)}　MEM ${value(2)}　${receive} ${rx}　${send} ${tx}`:cfg.brand);
-  const today=s&&day(now)===day(s.at)?s.today??'—':'—',waiting=s?.waiting??'—';
-  text('counts',ja?`本日完了　${today} 件　　 待ち　${waiting} 件`:`Done today ${today}　 Waiting ${waiting}`);
-  text('signal',idle?(ja?'待機中':statuses.idle):!s||s.state==='unknown'?(ja?'確認不可':'Unavailable'):
-    s.gateway?(ja?'ゲートウェイ稼働　':'Gateway active · ')+s.gateway:
-    s.state==='busy'?(ja?'作業中':'Working'):(ja?'待機確認中':'Confirming idle'));
-  if(s?.notice>seen&&s.notice<=now&&now-s.notice<4){
-    seen=s.notice;
-    if(ja) text('notice','✅ '+pick(phrases.notice));
+
+  text('brand', idle ? `CPU ${value(1)}　MEM ${value(2)}　受信 ${rx}　送信 ${tx}` : cfg.brand);
+  const today = s && day(now) === day(s.at) ? s.today ?? '—' : '—';
+  text('counts', `本日完了　${today} 件　　 待ち　${s?.waiting ?? '—'} 件`);
+  text('signal', idle ? '待機中' : !s || s.state === 'unknown' ? '確認不可' :
+    s.gateway ? 'ゲートウェイ稼働　' + s.gateway : s.state === 'busy' ? '作業中' : '待機確認中');
+  if (s?.notice > seen && s.notice <= now && now - s.notice < 4) {
+    seen = s.notice;
+    text('notice', '✅ ' + pick(phrases.notice));
   }
-  $('notice').hidden=!s||now>=seen+4||now<seen;
+  $('notice').hidden = !s || now >= seen + 4 || now < seen;
 }
-let pending=null;
-function refresh(){
+
+let pending = null;
+
+function refresh() {
   pending?.remove();
-  const link=document.createElement('link');pending=link;
-  link.rel='stylesheet';link.href='feeds.css?'+performance.now();
+  const link = document.createElement('link');
+  pending = link;
+  link.rel = 'stylesheet';
+  link.href = 'feeds.css?' + performance.now();
   link.onload=link.onerror=event=>{
     if(link!==pending) return;
-    snapshot=null;lost=true;
+    snapshot = null;
+    lost = true;
     try{
       if(event.type==='load'){
         const raw=getComputedStyle(document.documentElement).getPropertyValue('--feeds').trim();
@@ -292,18 +413,31 @@ function refresh(){
         receiveWeather(forecast,Date.now()/1000);
       }
     }catch{/* Missing data must not stop the clock or expiry checks. */}
-    link.remove();pending=null;render();
+    link.remove();
+    pending = null;
+    render();
   };
   document.head.append(link);
 }
-if(!date){
-  const screen=document.querySelector('section'),heading=document.createElement('h1');
-  heading.textContent=(ja?'未対応のタイムゾーン: ':'Unsupported time zone: ')+timeZone;
-  screen.setAttribute('role','alert');
-  screen.replaceChildren(heading,ja?'ブラウザを更新するか、Pythonとブラウザの両方が対応するIANAタイムゾーンを選び、デモを再生成するかキオスクを再起動してください。':'Update the browser or choose an IANA time zone supported by both Python and the browser. Then regenerate the demo or restart the kiosk.');
-}else if(cfg.demo){
-  receiveWeather([snapshot.at-120,18.5,64,2,21,11,20],snapshot.at);render(snapshot.at);
-}else{
-  render();refresh();setInterval(()=>{render();refresh();},1000);
+
+if (!date) {
+  const screen = document.querySelector('section');
+  const heading = document.createElement('h1');
+  heading.textContent = '未対応のタイムゾーン: ' + timeZone;
+  screen.setAttribute('role', 'alert');
+  screen.replaceChildren(heading,
+    'ブラウザを更新するか、Pythonとブラウザの両方が対応するIANAタイムゾーンを選び、デモを再生成するかキオスクを再起動してください。');
+} else if (cfg.demo) {
+  receiveWeather([snapshot.at - 120, 18.5, 64, 2, 21, 11, 20], snapshot.at);
+  render(snapshot.at);
+} else {
+  render();
+  refresh();
+  setInterval(() => {
+    render();
+    refresh();
+  }, 1000);
 }
-</script></body></html>
+</script>
+</body>
+</html>

@@ -42,14 +42,14 @@ def load(path):
     cfg = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
     keys = {'host', 'location', 'latitude', 'longitude', 'timezone', 'agents',
             'other_profiles', 'boards', 'interfaces', 'show_titles'}
-    defaults: dict = dict(locale='en', brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60},
+    if isinstance(cfg, dict) and 'locale' in cfg and cfg.pop('locale') not in ('en', 'ja'):
+        raise ValueError('locale')
+    defaults: dict = dict(brand='Waffle Display', avatars={}, display=':90', outputs={'DP-1': 60},
                           cron_names={}, activity_aliases={})
     if (not isinstance(cfg, dict) or cfg.keys() - defaults.keys() != keys
             or type(cfg['show_titles']) is not bool):
         raise ValueError('settings')
     cfg = defaults | cfg
-    if cfg['locale'] not in ('en', 'ja'):
-        raise ValueError('locale')
     if (not isinstance(cfg['brand'], str) or not cfg['brand'].strip()
             or not re.fullmatch(r'[\w .&-]{1,24}', cfg['brand'])):
         raise ValueError('brand')
@@ -122,8 +122,7 @@ def page(cfg, mode=None):
     data['demo'] = demo(cfg, mode) if mode else None
     template = (HERE / 'display.html').read_text(encoding='utf-8')
     template = template.replace('/*STYLE*/', (HERE / 'display.css').read_text(encoding='utf-8'))
-    template = template.replace('LANGUAGE', cfg['locale']).replace(
-        '<!--LANDSCAPE-->', (HERE / 'landscape.html').read_text(encoding='utf-8'))
+    template = template.replace('<!--LANDSCAPE-->', (HERE / 'landscape.html').read_text(encoding='utf-8'))
     return template.replace('/*SETTINGS*/', json.dumps(data).replace('<', r'\u003c'))
 
 

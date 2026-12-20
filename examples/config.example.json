@@ -9,7 +9,6 @@
   "boards": [],
   "interfaces": ["eth0"],
   "show_titles": false,
-  "locale": "en",
   "brand": "Waffle Display",
   "avatars": {},
   "display": ":90",

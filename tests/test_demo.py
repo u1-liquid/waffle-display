@@ -38,7 +38,12 @@ class Demo(unittest.TestCase):
         for key in ('locale', 'brand', 'avatars', 'display', 'outputs'):
             self.settings.pop(key, None)
         cfg = self.load()
-        self.assertIn('<html lang="en">', dashboard.page(cfg, 'idle'))
+        self.assertIn('<html lang="ja">', dashboard.page(cfg, 'idle'))
+        for locale in ('en', 'ja'):
+            with self.subTest(locale=locale):
+                legacy = self.load(locale=locale)
+                self.assertEqual(dashboard.revision(legacy), dashboard.revision(cfg))
+                self.assertIn('<html lang="ja">', dashboard.page(legacy))
         self.assertEqual((cfg['display'], cfg['outputs'], cfg['avatars']), (':90', {'DP-1': 60}, {}))
 
     def test_japanese_page(self):
@@ -68,7 +73,8 @@ class Demo(unittest.TestCase):
                            ('timezone', 'Unknown/Zone'), ('agents', {}), ('agents', {'..': 'Leaf'}),
                            ('host', '</script>'), ('show_titles', 'yes'), ('extra', 1),
                            ('interfaces', ['../dev']), ('boards', ['a', 'a']),
-                           ('locale', 'de'), ('brand', '</script>'), ('brand', '  '),
+                           ('locale', 'de'), ('locale', None), ('locale', False), ('locale', []),
+                           ('locale', {}), ('brand', '</script>'), ('brand', '  '),
                            ('avatars', []), ('avatars', {'unknown': 'leaf.png'}),
                            ('cron_names', {'unknown': {}}), ('cron_names', {'default': {'id': 1}}),
                            ('avatars', {'default': '../leaf.png'}), ('avatars', {'default': 'a.svg'}),

@@ -20,7 +20,8 @@ class Browser(unittest.TestCase):
         self.cfg = dashboard.load(dashboard.EXAMPLE)
 
     def render(self, mode, check='', *, unsupported=False, view=None, code=61,
-               reduced=False, capture=None, reference=None, missing=None, setup='', window='1920,1080'):
+               reduced=False, capture=None, reference=None, missing=None, setup='', window='1920,1080',
+               weather_age=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).absolute()
             page = root / 'screen.html'
@@ -34,7 +35,8 @@ class Browser(unittest.TestCase):
                 if view is None:
                     view = dashboard.demo(self.cfg, 'idle')
                 dashboard.publish(root/'state', self.cfg, view)
-                dashboard.publish(root/'weather', self.cfg, [view['at'], 12, 89, code, 15, 10, 80])
+                if weather_age is not None:
+                    dashboard.publish(root/'weather', self.cfg, [view['at']-weather_age, 12, 89, code, 15, 10, 80])
                 kiosk.bridge(self.cfg, root/'state', root/'weather', root/'feeds.css')
                 check = f"Date.now=()=>{view['at']}000;" + check
             if reference:
@@ -78,8 +80,46 @@ class Browser(unittest.TestCase):
                 self.assertIn('data-scene=', dom, dom[-400:] or result.stderr[-1200:])
             return dom
 
+    def test_weather_credit(self):
+        for mode, age, update, credit in [(None, 0, '17:42 JST 更新', True),
+                                          (None, 1200, '前回の情報　17:22 JST 更新', True),
+                                          (None, None, '', False), ('idle', 0, '17:40 JST 更新　 /　 デモ', False)]:
+            with self.subTest(mode=mode, age=age):
+                dom = self.render(mode, '''
+                  window.addEventListener('load', () => {
+                    const result = document.body.dataset;
+                    const panel = $('weather'), updated = $('updated');
+                    result.update = updated.textContent;
+                    result.credit = panel.innerText.includes('Open-Meteo · CC BY 4.0（加工）');
+                    const links = [...panel.querySelectorAll('a')].filter(a => a.getClientRects().length);
+                    result.links = links.map(a => a.href).join('|');
+                    result.inert = links.every(a => {
+                      a.focus();
+                      return document.activeElement !== a && a.closest('[inert]') &&
+                      ['click', 'auxclick'].every(type => !a.dispatchEvent(
+                        new Event(type, {bubbles:true, cancelable:true})));
+                    });
+                    const box = panel.getBoundingClientRect();
+                    const screen = document.querySelector('section').getBoundingClientRect();
+                    result.fit = screen.width === 1920 && screen.height === 1080 && box.right <= screen.right &&
+                      box.bottom <= document.querySelector('footer').getBoundingClientRect().top &&
+                      [...panel.children].every(el => el.scrollWidth <= el.clientWidth) &&
+                      links.every(a => a.getClientRects().length === 1 &&
+                        a.getBoundingClientRect().top >= updated.getBoundingClientRect().bottom);
+                  });
+                ''', weather_age=age, window='1920,1280')
+                self.assertIn('data-mode="C"', dom)
+                self.assertIn(f'data-update="{update}"', dom.partition('<section')[0])
+                self.assertIn(f'data-credit="{str(credit).lower()}"', dom)
+                urls = 'https://open-meteo.com/|https://creativecommons.org/licenses/by/4.0/' if credit else ''
+                self.assertIn(f'data-links="{urls}"', dom)
+                self.assertIn('data-inert="true"', dom)
+                self.assertIn('data-fit="true"', dom)
+                if age is None:
+                    self.assertIn('>天気を取得できません<', dom)
+
     def test_japanese(self):
-        self.cfg.update(locale='ja', brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
+        self.cfg.update(brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
                         avatars={'default': 'leaf.png', 'art': 'missing.png'})
         dom = self.render('busy', missing='missing.png', setup='Math.random=()=>0;')
         for label in ['>💭 お返事を考え中<', '>🔥 タスクと格闘中<', '>Studio Inc.<', '17:42:00 JST',
@@ -94,7 +134,7 @@ class Browser(unittest.TestCase):
         self.assertIn('17:40 Pacific/Auckland 更新', dom)
 
     def test_japanese_activity_choices_and_fit(self):
-        self.cfg.update(locale='ja', show_titles=True)
+        self.cfg['show_titles'] = True
         dom = self.render('busy', '''
           const result=document.body.dataset, at=snapshot.at;
           const states=['turn','task','gateway','cron','idle','notice'];
@@ -143,7 +183,6 @@ class Browser(unittest.TestCase):
         self.assertIn('data-size="1920x1080"', dom)
 
     def test_japanese_roster_reservations(self):
-        self.cfg['locale'] = 'ja'
         dom = self.render('busy', '''
           const result=document.body.dataset, at=snapshot.at;
           function record(key,now=at){
@@ -177,7 +216,7 @@ class Browser(unittest.TestCase):
         self.assertEqual(labels('later'), expired)
 
     def test_japanese_activity_lifetime(self):
-        self.cfg.update(locale='ja', agents={'default': 'Leaf', 'art': 'Sun'})
+        self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'})
         view = dashboard.demo(self.cfg, 'busy')
         view['rows'][1] = ['turn', 20]
         view['notice'] = view['at']
@@ -221,8 +260,8 @@ class Browser(unittest.TestCase):
             with self.subTest(mode=mode):
                 dom = self.render(mode, unsupported=True)
                 self.assertIn('role="alert"', dom, dom[-400:])
-                self.assertIn('Unsupported time zone: Test/Unsupported', dom)
-                self.assertIn('Update the browser', dom)
+                self.assertIn('未対応のタイムゾーン: Test/Unsupported', dom)
+                self.assertIn('ブラウザを更新', dom)
                 self.assertNotIn('id="clock"', dom)
                 self.assertNotIn('data-scene=', dom)
 
@@ -236,16 +275,16 @@ class Browser(unittest.TestCase):
           document.body.dataset.forecast=$('temp').parentNode.textContent;
           render(before+1);
         ''')
-        self.assertRegex(dom, 'data-before="Tuesday,? 12 May 2026 23:59"')
+        self.assertIn('data-before="5 月 12 日　火曜日 23:59"', dom)
         self.assertIn('data-forecast="12°C"', dom)
-        self.assertRegex(dom, '>Wednesday,? 13 May 2026<')
+        self.assertIn('>5 月 13 日　水曜日<', dom)
         self.assertIn('>00:00<', dom)
-        self.assertIn('>Forecast unavailable<', dom)
-        self.assertIn('Done today —', dom)
+        self.assertIn('>天気を取得できません<', dom)
+        self.assertIn('本日完了　— 件', dom)
 
     def test_local_stylesheet(self):
         dom = self.render(None)
-        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>Rain<']:
+        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>雨<']:
             self.assertIn(text, dom)
 
     def test_busy(self):
@@ -262,27 +301,23 @@ class Browser(unittest.TestCase):
         self.assertIn('>認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
 
     def test_missing_row_during_work_and_expiry(self):
-        for locale, fallback, unavailable in [('ja', '☕ 待機中', '確認不可'), ('en', 'Unknown', 'Unavailable')]:
-            with self.subTest(locale=locale):
-                self.cfg.update(locale=locale, show_titles=True)
-                dom = self.render('busy', '''
-                  const at=snapshot.at;
-                  const row=i=>[rows[i].querySelector('span').textContent,rows[i].lastChild.textContent].join(':');
-                  snapshot.rows[0]=['cron',1];snapshot.cron[0]=1;snapshot.cron_titles[0]=btoa('Garden');
-                  snapshot.rows[1]=null;render(at);
-                  document.body.dataset.live=[row(0),row(1),document.body.dataset.mode].join('|');
-                  snapshot.state='unknown';render(at);
-                  document.body.dataset.unknown=[row(1),$('signal').textContent,document.body.dataset.mode].join('|');
-                  snapshot.state='busy';render(at);
-                  render(at+5);
-                  document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
-                ''', setup='Math.random=()=>0;')
-                body = dom.partition('<section')[0]
-                cron = '⏰ 定期便のお仕事中 CRON' if locale == 'ja' else 'CRON'
-                self.assertIn(f'data-live="{cron}:Garden|{fallback}:|A"', body)
-                self.assertIn(f'data-unknown="{fallback}:|{unavailable}|A"', body)
-                expired = '☕ 情報待ち' if locale == 'ja' else fallback
-                self.assertIn(f'data-after="{expired}:|{unavailable}|A"', body)
+        self.cfg['show_titles'] = True
+        dom = self.render('busy', '''
+          const at=snapshot.at;
+          const row=i=>[rows[i].querySelector('span').textContent,rows[i].lastChild.textContent].join(':');
+          snapshot.rows[0]=['cron',1];snapshot.cron[0]=1;snapshot.cron_titles[0]=btoa('Garden');
+          snapshot.rows[1]=null;render(at);
+          document.body.dataset.live=[row(0),row(1),document.body.dataset.mode].join('|');
+          snapshot.state='unknown';render(at);
+          document.body.dataset.unknown=[row(1),$('signal').textContent,document.body.dataset.mode].join('|');
+          snapshot.state='busy';render(at);
+          render(at+5);
+          document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
+        ''', setup='Math.random=()=>0;')
+        body = dom.partition('<section')[0]
+        self.assertIn('data-live="⏰ 定期便のお仕事中 CRON:Garden|☕ 待機中:|A"', body)
+        self.assertIn('data-unknown="☕ 待機中:|確認不可|A"', body)
+        self.assertIn('data-after="☕ 情報待ち:|確認不可|A"', body)
 
     def test_recent_activity_from_ledgers(self):
         from tests import test_status
@@ -314,10 +349,10 @@ class Browser(unittest.TestCase):
                                          ('private-two','failed',NULL,NULL,NULL,'2027-01-15T16:59:00+09:00',
                                           NULL,'2027-01-15T17:00:02+09:00',0,'private-error');
         ''')
-        for locale, actions, long in [('en', ['failed', 'completed', 'claimed'], 'W'*50),
-                                      ('ja', ['失敗', '完了', '作業を受領'], '庭'*50)]:
-            with self.subTest(locale=locale):
-                self.cfg.update(locale=locale, show_titles=True,
+        actions = ['失敗', '完了', '作業を受領']
+        for long in ('W'*50, '庭'*50):
+            with self.subTest(title=long):
+                self.cfg.update(show_titles=True,
                                 cron_names={'outside': {'private-one': 'A'+long, 'private-two': 'B'+long}})
                 source.sql(source.board, f"UPDATE tasks SET title='<b>{long}'")
                 view = source.sample(4)
@@ -354,15 +389,11 @@ class Browser(unittest.TestCase):
                 self.cfg['activity_aliases'] = {}
                 anonymous = source.sample(6)
                 self.assertTrue(all(len(event) == 3 for event in anonymous['events']))
-                self.assertIn('>他のメンバー<' if locale == 'ja' else '>Other member<',
-                              self.render(None, view=anonymous))
+                self.assertIn('>他のメンバー<', self.render(None, view=anonymous))
                 self.cfg['activity_aliases'] = {'outside': 'Helper'}
 
     def test_other_cron_summary(self):
-        for locale, label in [('en', 'Other CRON'), ('ja', '表示外のCRON')]:
-            with self.subTest(locale=locale):
-                self.cfg['locale'] = locale
-                dom = self.render('idle', '''
+        dom = self.render('idle', '''
                   const at=snapshot.at, total=$('total'), heading=total.parentElement;
                   snapshot.state='busy';snapshot.mode='A';snapshot.other_cron=2;render(at);
                   document.body.dataset.summary=[$('active').textContent,total.textContent,
@@ -380,25 +411,25 @@ class Browser(unittest.TestCase):
                   document.body.dataset.cleared=total.textContent;
                   snapshot.other_cron=1;snapshot.state='busy';render(at);render(at+5);
                   document.body.dataset.expired=total.textContent;
-                ''')
-                body = dom.partition('<section')[0]
-                self.assertIn(f'data-summary="0| / 5 agents · {label} ×2|5|A"', body)
-                self.assertIn('data-fits="true"', body)
-                self.assertIn('data-invalid=" / 5 agents"', body)
-                self.assertIn('data-cleared=" / 5 agents"', body)
-                self.assertIn('data-expired=" / 5 agents"', body)
+        ''')
+        body = dom.partition('<section')[0]
+        self.assertIn('data-summary="0| / 5 人 · 表示外のCRON ×2|5|A"', body)
+        self.assertIn('data-fits="true"', body)
+        self.assertIn('data-invalid=" / 5 人"', body)
+        self.assertIn('data-cleared=" / 5 人"', body)
+        self.assertIn('data-expired=" / 5 人"', body)
 
     def test_cron_roster(self):
         view = dashboard.demo(self.cfg, 'busy')
         view['rows'][0] = ['cron', 62]
         view['cron'][:3] = [1, 2, 1]
         view['cron_titles'][0] = status.encode_title('Garden <b>report</b>')
-        dom = self.render(None, view=view)
+        dom = self.render(None, view=view, setup='Math.random=()=>0;')
         self.assertNotIn('Garden', dom)
-        self.assertIn('>CRON<', dom)
-        self.assertIn('>Running task + CRON ×2<', dom)
-        self.assertIn('>Gateway active + CRON<', dom)
-        self.cfg.update(show_titles=True, locale='ja')
+        self.assertIn('>⏰ 定期便のお仕事中 CRON<', dom)
+        self.assertIn('>🔥 タスクと格闘中 + CRON ×2<', dom)
+        self.assertIn('>⚙️ 裏でごそごそ作業中 + CRON<', dom)
+        self.cfg['show_titles'] = True
         dom = self.render(None, view=view, setup='Math.random=()=>0;')
         self.assertIn('>Garden &lt;b&gt;report&lt;/b&gt;<', dom)
         self.assertIn('>🔥 タスクと格闘中 + CRON ×2<', dom)
@@ -415,11 +446,11 @@ class Browser(unittest.TestCase):
           document.body.dataset.invalid=rows[0].lastChild.textContent;
           snapshot.cron[0]=1;render(at);render(at+5);
           document.body.dataset.expired=rows[0].lastChild.textContent;
-        ''')
-        self.assertIn('data-started="A:CRON:Garden"', dom)
+        ''', setup='Math.random=()=>0;')
+        self.assertIn('data-started="A:⏰ 定期便のお仕事中 CRON:Garden"', dom)
         self.assertIn('data-invalid=""', dom)
         self.assertIn('data-expired=""', dom)
-        self.assertIn('>Unavailable<', dom)
+        self.assertIn('>確認不可<', dom)
 
     def test_titles_and_expiry(self):
         self.cfg['show_titles'] = True
@@ -432,7 +463,7 @@ class Browser(unittest.TestCase):
           snapshot.titles[0]=btoa('Garden plan');render(at+5);
           document.body.dataset.expired=rows[0].lastChild.textContent;
         ''')
-        for text in ['data-safe="Garden plan"', 'data-hidden=""', 'data-expired=""', '>Unavailable<']:
+        for text in ['data-safe="Garden plan"', 'data-hidden=""', 'data-expired=""', '>確認不可<']:
             self.assertIn(text, dom)
 
     def test_weather_transitions(self):
@@ -446,11 +477,10 @@ class Browser(unittest.TestCase):
           document.body.dataset.last=$('updated').textContent;
           weather[0]=at-3600;render(at);
         ''')
-        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="Last known', '>Forecast unavailable<']:
+        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', '>天気を取得できません<']:
             self.assertIn(text, dom)
 
     def test_japanese_reduced_motion(self):
-        self.cfg['locale'] = 'ja'
         dom = self.render('idle', '''
           const at=snapshot.at;
           for(const [code,kind] of [[2,'clouds'],[61,'rain'],[71,'snow']]){
@@ -472,16 +502,16 @@ class Browser(unittest.TestCase):
           document.body.dataset.phases=phases.join(',');
           snapshot.state='busy';snapshot.rows[0]=['turn',0];snapshot.mode='A';
           snapshot.titles[0]=btoa('Garden plan');render(at);
-        ''')
+        ''', setup='Math.random=()=>0;')
         self.assertIn('data-phases="dawn,day,dusk,night"', dom)
         self.assertIn('data-mode="A"', dom)
-        self.assertIn('>Active turn<', dom)
+        self.assertIn('>💭 お返事を考え中<', dom)
         self.assertNotIn('Garden plan', dom)
 
     def test_idle(self):
         dom = self.render('idle')
         for text in ['data-mode="C"', 'data-scene="dusk"', '>東京<', '>17:42<', 'data-sky="part"',
-                     '12 May 2026<', '17:40 Asia/Tokyo', '>18.5</span><sup>°C<']:
+                     '5 月 12 日　火曜日<', '17:40 JST 更新', '>18.5</span><sup>°C<']:
             self.assertIn(text, dom)
 
 
@@ -500,7 +530,9 @@ if __name__ == '__main__':
     output.mkdir(mode=0o700)
     if not args.reference:
         for mode in ('busy', 'idle'):
-            browser.render(mode, capture=output/f'{mode}.png', reduced=True)
+            browser.render(mode, capture=output/f'{mode}.png', reduced=True, setup='Math.random=()=>0;')
+        for label, age in [('live', 0), ('stale', 1200), ('absent', None)]:
+            browser.render(None, capture=output/f'{label}.png', reduced=True, weather_age=age)
     else:
         mismatches = []
         for label, code in [('busy', 2), ('fair', 2), ('rain', 61), ('snow', 71)]:
