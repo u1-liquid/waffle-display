@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import dashboard
@@ -13,7 +13,16 @@ import status
 import weather
 
 
-def jma(path, cfg, stamp, temp=12.5, *, status=200, station=None, bulletin=None, latest=None):
+def daily(side, fields, day='12', station='44132'):
+    name = f'{day}日の最{side}気温'
+    return (f'観測所番号,都道府県,地点,国際地点番号,現在時刻(年),現在時刻(月),現在時刻(日),現在時刻(時),現在時刻(分),'
+            f'{name}(℃),{name}の品質情報,{name}起時（時）,{name}起時（分）,{name}起時の品質情報,平年差（℃）\r\n'
+            f'00002,県,別地点,44132,2026,05,{day},09,00,32.0,8,09,00,8,\r\n'
+            f'{station},都,地点,47662,{fields},\r\n').encode('shift_jis')
+
+
+def jma(path, cfg, stamp, temp=12.5, *, status=200, station=None, bulletin=None, latest=None,
+        high=b'', low=b''):
     now = datetime.fromtimestamp(stamp, ZoneInfo('Asia/Tokyo'))
     slot = now.replace(hour=now.hour//6*6, minute=0)
     midnight = now.replace(hour=0, minute=0)
@@ -27,14 +36,27 @@ def jma(path, cfg, stamp, temp=12.5, *, status=200, station=None, bulletin=None,
     observations = {'44132': dict(temp=[temp, 0], humidity=[89, 0])}
     with patch('weather.http.client.HTTPSConnection') as connection:
         client = connection.return_value
-        response = client.getresponse.return_value.__enter__.return_value
-        response.status = status
-        response.headers.get_content_type.side_effect = ['text/plain', 'application/json', 'application/json']
-        response.read.side_effect = [latest or now.isoformat().encode(), station or json.dumps(observations).encode()+b' '*20000,
-                                     bulletin or json.dumps(forecast).encode()]
+        def reply(body, mime='text/csv', code=200):
+            if isinstance(body, tuple):
+                body, mime, code = body
+            context = MagicMock()
+            response = context.__enter__.return_value
+            response.status = code
+            response.length = 0
+            response.headers.get_content_type.return_value = mime
+            if isinstance(body, Exception):
+                response.read.side_effect = body
+            else:
+                response.read.return_value = body
+            return context
+        client.getresponse.side_effect = [reply(latest or now.isoformat().encode(), 'text/plain', status),
+            reply(station or json.dumps(observations).encode()+b' '*20000, 'application/json'),
+            reply(bulletin or json.dumps(forecast).encode(), 'application/json'), reply(high), reply(low)]
         weather.update(path, cfg, stamp)
-        assert all(c.args == ('www.jma.go.jp',) for c in connection.call_args_list)
-        assert client.close.call_count == 3
+        hosts = ['www.jma.go.jp']*3 + ['www.data.jma.go.jp']*2
+        assert [c.args[0] for c in connection.call_args_list] == hosts[:connection.call_count]
+        assert all(0 < c.kwargs['timeout'] <= 1 for c in connection.call_args_list[3:])
+        assert client.close.call_count == connection.call_count
         return client.request.call_args_list
 
 
@@ -52,6 +74,82 @@ class Feeds(unittest.TestCase):
         self.cfg = dashboard.load(dashboard.EXAMPLE)
         self.now = int(datetime.fromisoformat('2026-05-12T12:00:00+09:00').timestamp())
 
+    def test_cold_start_includes_extremes_before_boot(self):
+        stamp = int(datetime.fromisoformat('2026-05-12T10:28:00+09:00').timestamp())
+        cfg = self.cfg | {'jma_temp_station': '00002'}
+        report = dict(reportDatetime='2026-05-12T08:00:00+09:00', timeSeries=[
+            dict(timeDefines=['2026-05-12T08:00:00+09:00'], areas=[dict(area=dict(code='130010'), weatherCodes=['300'])]),
+            dict(timeDefines=['2026-05-12T06:00:00+09:00'], areas=[dict(area=dict(code='130010'), pops=['70'])]),
+            dict(timeDefines=['2026-05-12T09:00:00+09:00', '2026-05-12T00:00:00+09:00',
+                              '2026-05-13T00:00:00+09:00', '2026-05-13T09:00:00+09:00'],
+                 areas=[dict(area=dict(code='00002'), temps=['6','10','1','6'])])])
+        jma(self.path, cfg, stamp, 6.3, latest=b'2026-05-12T10:20:00+09:00', bulletin=json.dumps([report]).encode(),
+            high=daily('高', '2026,05,12,09,00,9.8,4,00,04,4'), low=daily('低', '2026,05,12,09,00,6.7,4,09,00,4'))
+        self.assertEqual(dashboard.read_weather(self.path, cfg), [stamp, 6.3, 89, 300, 10, 7, 70, False])
+
+    def test_extremes_compare_before_rounding(self):
+        for forecast, observed, expected in [
+                ((6, None), (9.8, 6.7), (9.8, 6.7)), ((18, 3), (21.4, 1.2), (21.4, 1.2)),
+                ((18, 3), (16, 5), (18, 3)), ((18, 3), (19.1, 5), (19.1, 3)),
+                ((18, 3), (18, 0), (18, 0)), ((None, -2), (0, None), (0, -2)),
+                ((None, None), (None, -3.2), (None, -3.2)), ((None, 0), (None, None), (None, 0))]:
+            with self.subTest(forecast=forecast, observed=observed):
+                self.assertEqual(weather.extremes(*forecast, *observed), expected)
+        evening = self.now+6*3600
+        high = daily('高', '2026,05,12,16,00,20.5,5,00,01,5')
+        low = daily('低', '2026,05,12,17,00,-3.5,8,17,00,8')
+        jma(self.path, self.cfg, evening, high=high, low=low)
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg)[4:6], [20, -4])
+        with self.assertRaises(ValueError):
+            jma(self.path, self.cfg, evening+600, high=high.replace(b'20.5', b'1.1'), low=low.replace(b'-3.5', b'1.2'))
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg), [evening, 12.5, 89, 300, 20, -4, 70, True])
+        jma(self.path, self.cfg, evening+1200, high=high.replace(b'20.5', b'0.0'))
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg), [evening+1200, 12.5, 89, 300, 0, None, 70, False])
+
+    def test_daily_rejects_unusable_rows(self):
+        now = datetime.fromtimestamp(self.now, weather.JST)
+        good = daily('高', '2026,05,12,09,00,21.4,4,00,01,4')
+        for old, bad in [(b'2026,05,12', [b'2025,05,12', b'2026,02,30', b'2026,05,11', b'2026,05,13']),
+                         (b'09,00,21.4', [b'13,00,21.4', b'24,00,21.4', b'00,00,21.4', b'09,01,21.4']),
+                         (b'21.4', [b'', b'NaN', b'inf', b'21', b'1.00', b'1e1', b'65.1', b'-90.1']),
+                         (b'4,00,01,4', [b'4,00,00,4', b'4,09,01,4', b'4,00,60,4', b'4,,,4', b'4,00,01,8',
+                                        b'8,00,01,4', b',00,01,4', b'4,00,01,',
+                                        *[f'{q},00,01,{q}'.encode() for q in '0123679']])]:
+            for replacement in bad:
+                with self.subTest(replacement=replacement):
+                    text = good.replace(old, replacement).decode('shift_jis')
+                    self.assertIsNone(weather.daily_value(text, '44132', now, '高'))
+        for raw in [good+good.splitlines(keepends=True)[-1], good[:-3], good.replace(b'44132,', b'99999,'),
+                    daily('低', '2026,05,12,09,00,21.4,4,00,01,4'), daily('高', '2026,05,12,09,00,21.4,4,00,01,4', '11')]:
+            self.assertIsNone(weather.daily_value(raw.decode('shift_jis'), '44132', now, '高'))
+
+    def test_daily_failures_are_independent(self):
+        high = daily('高', '2026,05,12,09,00,21.4,4,00,01,4')
+        low = daily('低', '2026,05,12,09,00,1.2,5,00,01,5')
+        for side in ['high', 'low']:
+            good = high if side == 'high' else low
+            for bad in [TimeoutError(), (good, 'text/csv', 301), (good, 'text/csv', 503), (good, 'text/plain', 200),
+                        good+b'\x81', good+b'"', good+b' '*524288]:
+                with self.subTest(side=side, failure=type(bad)):
+                    jma(self.path, self.cfg, self.now, **({'high': high, 'low': low} | {side: bad}))
+                    expected = [16, 1] if side == 'high' else [21, None]
+                    self.assertEqual(dashboard.read_weather(self.path, self.cfg)[4:], [*expected, 70, False])
+        with patch('weather.time.monotonic', side_effect=[0, 18, 19]):
+            self.assertEqual(len(jma(self.path, self.cfg, self.now, high=high, low=low)), 3)
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg)[4:], [16, None, 70, False])
+
+    def test_midnight_uses_only_new_day_bounds(self):
+        midnight = self.now+12*3600
+        with self.assertRaises(TimeoutError):
+            outage(self.path, self.cfg, midnight)
+        self.assertFalse(self.path.exists())
+        jma(self.path, self.cfg, midnight, latest=b'2026-05-12T23:50:00+09:00',
+            high=daily('高', '2026,05,12,24,00,28.4,8,17,33,8'), low=daily('低', '2026,05,12,24,00,-2.0,8,02,00,8'))
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg)[4:6], [16, None])
+        jma(self.path, self.cfg, midnight+6600, high=daily('高', '2026,05,13,01,00,17.7,4,00,01,4', '13'),
+            low=daily('低', '2026,05,13,01,00,4.3,4,00,59,4', '13'))
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg)[4:6], [18, 4])
+
     def test_jma_retention(self):
         cfg = dashboard.load(dashboard.EXAMPLE)
         stamp = int(datetime.fromisoformat('2026-05-12T23:40:00+09:00').timestamp())
@@ -59,11 +157,24 @@ class Feeds(unittest.TestCase):
             requests = jma(self.path, cfg, stamp)
             self.assertEqual([c.args for c in requests], [('GET', '/bosai/amedas/data/latest_time.txt'),
                 ('GET', '/bosai/amedas/data/map/20260512234000.json'),
-                ('GET', '/bosai/forecast/data/forecast/130000.json')])
+                ('GET', '/bosai/forecast/data/forecast/130000.json'),
+                ('GET', '/stats/data/mdrr/tem_rct/alltable/mxtemsadext00_rct.csv'),
+                ('GET', '/stats/data/mdrr/tem_rct/alltable/mntemsadext00_rct.csv')])
         with self.assertRaises(TimeoutError):
             outage(self.path, cfg, stamp+5400)
         self.assertTrue(self.path.exists(), 'last good JMA frame missing')
         self.assertEqual(json.loads(self.path.read_text())[1][:7], [stamp, 12.5, 89, 300, None, None, 70])
+
+    def test_forecast_timeout_keeps_original_extremes_until_recovery(self):
+        stamp = self.now+11*3600+2400
+        jma(self.path, self.cfg, stamp, high=daily('高', '2026,05,12,22,00,21.4,5,13,00,5'),
+            low=daily('低', '2026,05,12,22,00,1.2,5,04,20,5'))
+        for offset in (1800, 5400):
+            with self.assertRaises(TimeoutError):
+                jma(self.path, self.cfg, stamp+offset, bulletin=TimeoutError())
+            self.assertEqual(dashboard.read_weather(self.path, self.cfg), [stamp, 12.5, 89, 300, 21, 1, 70, True])
+        jma(self.path, self.cfg, stamp+6000, 14)
+        self.assertEqual(dashboard.read_weather(self.path, self.cfg), [stamp+6000, 14, 89, 300, 16, None, 70, False])
 
     def test_partial_failures(self):
         jma(self.path, self.cfg, self.now)

@@ -90,7 +90,7 @@ class Browser(unittest.TestCase):
             self.assertIn(f'<label>{label}</label><span id="{field}">{value}</span>', dom)
 
     def test_jma_retention(self):
-        from tests.test_feeds import jma, outage
+        from tests.test_feeds import daily, jma, outage
         view = dashboard.demo(self.cfg, 'idle')
         stamp = view['at'] + 6*3600 - 120
         with tempfile.TemporaryDirectory() as directory:
@@ -100,17 +100,26 @@ class Browser(unittest.TestCase):
                     now = stamp+shift
                     view.update(at=now, until=now+5, history=[], events=[])
                     if stage == 'failure':
-                        with self.assertRaises(TimeoutError):
-                            outage(path, self.cfg, now)
+                        for failure in [now-900, now]:
+                            with self.assertRaises(TimeoutError):
+                                outage(path, self.cfg, failure)
+                            self.assertEqual(dashboard.read_weather(path, self.cfg),
+                                             [stamp, 12.5, 89, 300, 21, 1, 70, True])
+                    elif stage == 'fresh':
+                        jma(path, self.cfg, now, high=daily('高', '2026,05,12,22,00,21.4,5,13,00,5'),
+                            low=daily('低', '2026,05,12,22,00,1.2,5,04,20,5'))
                     else:
-                        jma(path, self.cfg, now, 14 if shift else 12.5)
+                        jma(path, self.cfg, now, 14)
                     dom = self.render(None, view=view, feed=path.read_bytes() if path.exists() else b'')
                     if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
                         self.render(None, view=view, feed=path.read_bytes(), reduced=True,
                                     capture=Path(destination)/f'{stage}.png')
                     self.assertIn('>14</span>' if stage == 'recovery' else '>12.5</span>', dom)
-                    self.assertIn('>89%<', dom)
-                    self.assertIn('>70%<', dom)
+                    high, low = ('16°', '—') if stage == 'recovery' else ('21°', '1°')
+                    self.assert_weather(dom, '雨', high, low, '89%', '70%')
+                    self.assertIn('data-sky="rain"', dom)
+                    self.assertIn('data-scene="night"', dom)
+                    self.assertIn('M21 48l-4 9M34 48l-4 9M47 48l-4 9', dom)
                     if stage == 'failure':
                         self.assertIn('前回の情報　2026/05/12 23:40 JST', dom)
                         self.assertNotIn('今日の', dom)

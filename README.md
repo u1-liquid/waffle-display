@@ -130,7 +130,13 @@ sudo -u waffle-weather test ! -r /run/waffle-feed/status.json
 
 Optional weather: `sudo systemctl enable --now waffle-weather.timer`. The first trigger is one second after boot (immediately if already past), then at :00, :15, :30 and :45 JST each hour. A separate restricted account downloads the national AMeDAS map and the selected office forecast from JMA over HTTPS. Requests disclose your public IP, the observation timestamp and forecast office, not coordinates, station IDs or an API key. Never put credentials in the configuration.
 
-Temperature and humidity are quality-checked observations. The scene and condition summarize the primary forecast for that JST date. Rain probability covers the current six-hour interval (or the upcoming interval just after issue); missing forecast highs and lows show “—”. On failure, after 20 minutes or across JST midnight, 前回の情報 shows the original retrieval date and time. The same location’s last valid sample survives beyond an hour until a successful refresh. The clock works without a cache, including after reboot.
+Temperature and humidity are quality-checked observations. The scene and condition summarize the primary forecast for that JST date. Rain probability covers the current six-hour interval (or the upcoming interval just after issue).
+
+Each refresh also requests JMA’s [national daily high and low CSVs](https://www.data.jma.go.jp/stats/data/mdrr/docs/csv_dl_readme.html) over HTTPS. `www.data.jma.go.jp` sees your public IP; Waffle selects `jma_station` locally. The hourly reports usually appear around 50 minutes after the hour. They include observations before startup but can lag the current reading. Incomplete reports (quality 4) count only as provisional bounds, not final records.
+
+For today in Japan, Waffle takes the higher of the forecast and observed highs and the lower of the two lows. It rounds each result once to the nearest whole °C (ties to even). Each side uses the only available value or “—” if neither is available. A missing CSV affects only that side; before the first report after midnight, only applicable forecasts count. A fresh update never fills gaps from the previous sample.
+
+If a required observation or forecast fails, after 20 minutes or across JST midnight, 前回の情報 shows the original retrieval date and time. The same location’s last valid sample survives beyond an hour until a successful refresh. The clock works without a cache, including after reboot.
 
 Check `systemctl status waffle-collector@hermes waffle-display` and `systemctl list-timers waffle-weather.timer`. Verify the rows, then idle and resume. If unavailable, check profile/board coverage, database permissions, gateway freshness, Landlock and device names. If the display fails, check the active VT, logind session, Xorg paths and exact output modes. After changing configuration restart both services and run `sudo systemctl start waffle-weather.service` only if weather is desired.
 
