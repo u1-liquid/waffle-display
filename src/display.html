@@ -49,10 +49,10 @@
           </div>
         </div>
         <div class="nums">
-          <div><label>予想最高</label><span id="high"></span></div>
-          <div><label>予想最低</label><span id="low"></span></div>
-          <div><label>観測湿度</label><span id="humidity"></span></div>
-          <div><label>降水確率（6時間）</label><span id="chance"></span></div>
+          <div><label>最高</label><span id="high"></span></div>
+          <div><label>最低</label><span id="low"></span></div>
+          <div><label>湿度</label><span id="humidity"></span></div>
+          <div><label>降水確率</label><span id="chance"></span></div>
         </div>
         <div id="updated"></div>
       </div>
@@ -282,7 +282,7 @@ function showWeather(now, idle) {
   const glyph = sky === 'clear' && document.body.dataset.scene === 'night' ? 'moon' : sky;
   $('glyph').firstElementChild.setAttribute('d', glyphs[glyph] || '');
   const degrees = v => String(Number(v.toFixed(1))).replace('-', '−');
-  text('condition', weather ? '予報：' + label : label);
+  text('condition', label);
   $('temp').parentNode.style.display = weather ? '' : 'none';
   text('temp', weather ? degrees(temp) : '');
   text('high', hi != null ? degrees(hi) + '°' : '—');

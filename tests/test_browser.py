@@ -83,6 +83,12 @@ class Browser(unittest.TestCase):
                 self.assertIn('data-scene=', dom, dom[-400:] or result.stderr[-1200:])
             return dom
 
+    def assert_weather(self, dom, condition, high, low, humidity, chance):
+        self.assertIn(f'id="condition">{condition}</div>', dom)
+        for label, field, value in [('最高', 'high', high), ('最低', 'low', low),
+                                    ('湿度', 'humidity', humidity), ('降水確率', 'chance', chance)]:
+            self.assertIn(f'<label>{label}</label><span id="{field}">{value}</span>', dom)
+
     def test_jma_retention(self):
         from tests.test_feeds import jma, outage
         view = dashboard.demo(self.cfg, 'idle')
@@ -135,6 +141,8 @@ class Browser(unittest.TestCase):
                 if age is None:
                     self.assertIn('>天気を取得できません<', dom)
                     self.assertIn('>17:42<', dom)
+                elif mode is None:
+                    self.assert_weather(dom, '雨', '15°', '10°', '89%', '80%')
 
     def test_japanese(self):
         self.cfg.update(brand='Studio Inc.', agents={'default': 'Leaf', 'art': 'Sun'},
@@ -144,7 +152,7 @@ class Browser(unittest.TestCase):
                       '/leaf.png"></i><b>Leaf<', '<i>S</i><b>Sun<', '本日完了　14 件', '>受信<', '>送信<']:
             self.assertIn(label, dom)
         dom = self.render(None)
-        for label in ['>予報：雨<', '>5 月 12 日　火曜日<', '17:42 JST 更新', '降水確率（6時間）']:
+        for label in ['>雨<', '>5 月 12 日　火曜日<', '17:42 JST 更新', '>降水確率<']:
             self.assertIn(label, dom)
         self.cfg['timezone'] = 'Pacific/Auckland'
         dom = self.render('idle')
@@ -302,7 +310,7 @@ class Browser(unittest.TestCase):
 
     def test_local_stylesheet(self):
         dom = self.render(None)
-        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>予報：雨<']:
+        for text in ['data-mode="C"', 'data-sky="rain"', '>12</span><sup>°C<', '>17:42<', '>雨<']:
             self.assertIn(text, dom)
 
     def test_busy(self):
@@ -498,8 +506,9 @@ class Browser(unittest.TestCase):
           receiveWeather([at,16,60,100,19,null,0,false],at);render(at);
           document.body.dataset.recovered=[$('temp').textContent,$('updated').textContent].join('|');
         ''')
-        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', 'data-retained="予報：雪"',
-                     'data-recovered="16|17:42 JST 更新', '>予報：晴れ<']:
+        self.assert_weather(dom, '晴れ', '19°', '—', '60%', '0%')
+        for text in ['data-rain="3"', 'data-snow="3"', 'data-last="前回の情報', 'data-retained="雪"',
+                     'data-recovered="16|17:42 JST 更新']:
             self.assertIn(text, dom)
 
     def test_japanese_reduced_motion(self):
@@ -511,7 +520,7 @@ class Browser(unittest.TestCase):
           }
           receiveWeather(null,at);render(at);
         ''', reduced=True)
-        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>予報：雪<', '前回の情報']:
+        for label in ['data-clouds="0"', 'data-rain="0"', 'data-snow="0"', '>雪<', '前回の情報']:
             self.assertIn(label, dom)
 
     def test_phases_and_busy_return(self):
