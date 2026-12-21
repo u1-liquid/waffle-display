@@ -483,6 +483,329 @@ class Browser(unittest.TestCase):
     def test_busy_demo_shows_parallel_work(self):
         dom = self.render('busy')
         self.assertIn('id="active">2</em><small id="total"> / 5 人 · 5 件実行中<', dom.partition('</h1>')[0])
+        self.assertNotIn('>💭 応答<', dom)
+        self.assertNotIn('>🔥 タスク<', dom)
+        self.assertNotIn('>⏰ CRON<', dom)
+
+    def test_active_survivors_from_sqlite(self):
+        from tests import test_status
+
+        for case, starts in [('equal', (-10, -10)), ('capped', (-604810, -604805)), ('near', (-7.5, -6.5))]:
+            for ended in (0, 1):
+                with self.subTest(case=case, ended=ended):
+                    source = test_status.CollectorTest()
+                    source.setUp()
+                    try:
+                        source.cfg.update(agents={'default': '花山春乃'}, show_titles=True,
+                                          cron_names={'default': {'private-id': 'Garden'}})
+                        self.cfg = source.cfg
+                        source.cron()
+                        source.sql(source.state, f'''
+                            UPDATE sessions SET id='private-a',title=NULL;
+                            INSERT INTO sessions SELECT 'private-b',profile_name,source,NULL,NULL,NULL,NULL,NULL,
+                                0,0,NULL,0,0,NULL FROM sessions;
+                            INSERT INTO session_turn_leases VALUES('private-a',{source.start+starts[0]},1800000300),
+                                ('private-b',{source.start+starts[1]},1800000300);
+                        ''')
+                        before = source.sample(4)
+                        refreshed = source.sample(5)
+                        sibling = ('private-a', 'private-b')[ended]
+                        source.sql(source.state, f"UPDATE sessions SET title='Letter' WHERE id='{sibling}'")
+                        named = source.sample(6)
+                        source.sql(source.state, f"DELETE FROM session_turn_leases WHERE conversation_id='{sibling}'")
+                        after = source.sample(6.8)
+                        source.sql(source.state, "UPDATE sessions SET title='Letter'")
+                        late = source.sample(8)
+                    finally:
+                        source.doCleanups()
+                    self.assertNotIn('private-', json.dumps([before, refreshed, after, late]))
+                    check = '''
+                      pending.addEventListener('load',()=>{
+                        const data=document.body.dataset, row=rows[0];
+                        function record(key){
+                          data[key]=[row.children[2].textContent,...[...row.querySelectorAll('small>span')]
+                            .flatMap(line=>[line.firstChild.textContent,line.lastChild.textContent])].join('|');
+                        }
+                        record('initial');Math.random=()=>0.99;
+                        snapshot='''+json.dumps(refreshed)+''';render(snapshot.at);record('refresh');
+                        function swap(){
+                          for(const list of [snapshot.work[0][1],snapshot.work_keys?.[0]]){
+                            if(list) [list[0],list[1]]=[list[1],list[0]];
+                          }
+                          snapshot.rows[0]=snapshot.work[0][1][0].slice(0,2);render(snapshot.at);
+                        }
+                        swap();record('reverse');swap();
+                        snapshot='''+json.dumps(after)+''';render(snapshot.at);record('survivor');
+                        render(snapshot.at+1);record('tick');
+                        snapshot='''+json.dumps(late)+''';render(snapshot.at);record('late');
+                        cfg.show_titles=false;render(snapshot.at);record('masked');
+                        render(snapshot.until);cfg.show_titles=true;
+                        snapshot='''+json.dumps(refreshed)+''';render(snapshot.at);record('pair');
+                        snapshot='''+json.dumps(named)+''';render(snapshot.at);record('named');
+                      });
+                    '''
+                    options = dict(view=before, setup='Math.random=()=>0;')
+                    dom = self.render(None, check, **options)
+                    def read(key):
+                        return dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+                    stages = {key: read(key) for key in ('initial','refresh','reverse','survivor','tick','late','masked','pair','named')}
+                    if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                        path = Path(destination)/f'{case}-end-{ended}'
+                        path.with_suffix('.json').write_text(json.dumps(stages, ensure_ascii=False, indent=2))
+                        self.render(None, check.partition("record('survivor');")[0]+'});',
+                                    capture=path.with_suffix('.png'), **options)
+                    first = read('initial')
+                    header = first[0].removesuffix(' ×3')
+                    self.assertEqual(len({header, first[1], first[3]}), 3)
+                    self.assertEqual(first[5:], ['⏰ Garden', '00:04'])
+                    self.assertEqual(read('refresh')[0], first[0])
+                    self.assertEqual(read('refresh')[1::2], first[1::2])
+                    with self.subTest(update='reverse'):
+                        self.assertEqual(read('reverse')[1::2], [first[3], first[1], first[5]])
+                    with self.subTest(update='late sibling title'):
+                        expected = read('pair')[1::2]
+                        expected[ended] = '💭 Letter'
+                        self.assertEqual(read('named')[1::2], expected)
+                    survivor = first[3 if ended == 0 else 1]
+                    seconds = int(6.8-starts[1-ended])
+                    elapsed = '7日以上' if case=='capped' else f'00:{seconds:02}'
+                    tick = '7日以上' if case=='capped' else f'00:{seconds+1:02}'
+                    self.assertEqual(read('survivor'), [header+' ×2', survivor, elapsed, '⏰ Garden', '00:06'])
+                    self.assertEqual(read('tick'), [header+' ×2', survivor, tick, '⏰ Garden', '00:07'])
+                    self.assertEqual(read('late')[1::2], ['💭 Letter', '⏰ Garden'])
+                    self.assertNotRegex('|'.join(read('masked')), 'Letter|Garden|private-')
+
+    def test_keyed_detail_survives_singleton(self):
+        self.cfg.update(agents={'default': '花山春乃', 'art': '森野秋人'}, show_titles=True)
+        for survivor in ('A', 'B'):
+            with self.subTest(survivor=survivor):
+                check = f"const keep='{survivor}';" + '''
+                  const stages={}, row=rows[0];
+                  let draws=0, choice=0;
+                  Math.random=()=>{draws++;return choice;};
+                  function sample(stage,at,ids,peer=false,title=null){
+                    const work=[ids,peer?'P':''].map(group=>[group.length,[...group].map(id=>
+                      ['turn',at-({C:103,D:108,E:109,F:106,P:105}[id]??90),title&&id===keep?btoa(title):null])]);
+                    Object.assign(snapshot,{mode:'A',state:'busy',at,until:at+5,events:[],history:[],
+                      rows:work.map(([,items])=>items[0]?.slice(0,2)??['idle',null]),cron:[0,0],work,
+                      work_keys:[ids,peer?'P':''].map(group=>[...group].map(id=>id.repeat(16))),
+                      titles:[title?btoa(title):null,null]});
+                    render(at);
+                    stages[stage]=[row.children[2].textContent,row.children[3].textContent,
+                      rows[1].children[2].textContent,draws,...[...row.querySelectorAll('small>span')]
+                        .flatMap(line=>[line.firstChild.textContent,line.lastChild.textContent])];
+                    if(ids.length===1) stages[stage].push(row.children[4].textContent);
+                    document.body.dataset.stages=JSON.stringify(stages);
+                  }
+                  sample('pair',100,'AB');
+                  choice=keep==='B'?0:0.99;
+                  sample('alone',101,keep);
+                  sample('refresh',102,keep);
+                  sample('joined',103,keep+'C');
+                  choice=keep==='B'?0.12:0;
+                  sample('peer',105,keep,true);
+                  sample('again',106,keep+'F',true);
+                  sample('title',107,keep,true,'Letter');
+                  sample('replacement',108,'D',true);
+                  sample('fresh',109,'DE',true);
+                '''
+                dom = self.render('idle', check)
+                stages = json.loads(dom.partition('data-stages="')[2].partition('"')[0].replace('&quot;', '"'))
+                if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                    path = Path(destination)/f'keep-{survivor}'
+                    path.with_suffix('.json').write_text(json.dumps(stages, ensure_ascii=False, indent=2))
+                    for stage in ('pair','refresh','joined','peer','again'):
+                        start = check.index(f"sample('{stage}'")
+                        self.render('idle', check[:check.index(';', start)+1], capture=Path(f'{path}-{stage}.png'))
+                pair = stages['pair']
+                header = pair[0].removesuffix(' ×2')
+                phrase = pair[4 if survivor=='A' else 6]
+                self.assertEqual(len({header, pair[4], pair[6]}), 3)
+                self.assertEqual(pair[5::2], ['00:10', '00:10'])
+                for stage, timer in [('alone','00:11'), ('refresh','00:12')]:
+                    self.assertEqual(stages[stage], [header, timer, pair[2], pair[3], ''])
+                for stage, timer in [('joined','00:13'), ('again','00:16')]:
+                    with self.subTest(stage=stage):
+                        current = stages[stage]
+                        self.assertEqual(current[:2], [pair[0], ''])
+                        self.assertEqual(current[4:6], [phrase, timer])
+                        self.assertEqual(current[7], '00:00')
+                        self.assertEqual(len({header, current[2], phrase, current[6]}), 4)
+                self.assertNotEqual(stages['peer'][2], phrase)
+                self.assertEqual(stages['peer'][2], stages['again'][2])
+                self.assertEqual(stages['title'][-1], 'Letter')
+                self.assertEqual(stages['replacement'][-1], '')
+                self.assertNotIn('Letter', stages['fresh'])
+                self.assertEqual(stages['fresh'][3], stages['replacement'][3]+2)
+
+    def test_near_clock_survivors(self):
+        self.cfg.update(agents={'default': '花山春乃'}, show_titles=True)
+        check = '''
+          const data=document.body.dataset, row=rows[0];
+          snapshot.mode='A';snapshot.state='busy';snapshot.events=[];snapshot.history=[];
+          function sample(key,at,turns,cron){
+            const items=turns.map(([seconds,name])=>['turn',seconds,name?btoa(name):null]);
+            items.push(['cron',cron,btoa('Garden')]);
+            Object.assign(snapshot,{at,until:at+5,rows:[items[0].slice(0,2)],cron:[1],work:[[items.length,items]]});
+            render(at);
+            data[key]=[row.children[2].textContent,...[...row.querySelectorAll('small>span')]
+              .flatMap(line=>[line.firstChild.textContent,line.lastChild.textContent])].join('|');
+          }
+          sample('before',100,[[11],[10]],40);
+          Math.random=()=>0.99;
+          sample('after',102.8,[[13]],42);
+          sample('pair',110,[[21],[20]],50);
+          sample('reverse',112.8,[[23],[24]],52);
+          sample('late',114.8,[[26,'Letter'],[25]],54);
+          cfg.show_titles=false;
+          sample('masked',115.8,[[27,'Letter'],[26]],55);
+          cfg.show_titles=true;
+          sample('adjacent',160,[[11],[10]],100);
+          sample('shift',162.8,[[13],[12]],102);
+          sample('newpair',180,[[11],[10]],120);
+          sample('newtitle',182.8,[[14,'Letter'],[13]],122);
+        '''
+        dom = self.render('idle', check, setup='Math.random=()=>0;')
+        if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+            for key in ['before', 'after', 'reverse', 'late', 'masked']:
+                start = check.index(f"sample('{key}'")
+                self.render('idle', check[:check.index(';', start)+1], setup='Math.random=()=>0;',
+                            capture=Path(destination)/f'near-{key}.png')
+        def read(key):
+            return dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+        before, after, pair, reverse, late, masked = map(read, ('before','after','pair','reverse','late','masked'))
+        header = before[0].removesuffix(' ×3')
+        self.assertEqual(len({header, before[1], before[3]}), 3)
+        self.assertEqual(before[2::2], ['00:11', '00:10', '00:40'])
+        with self.subTest(transition='unnamed ends'):
+            self.assertEqual(after, [header+' ×2', before[3], '00:13', '⏰ Garden', '00:42'])
+        with self.subTest(transition='reorder'):
+            self.assertEqual(reverse, [before[0], pair[3], '00:23', pair[1], '00:24', '⏰ Garden', '00:52'])
+        with self.subTest(transition='title arrives'):
+            self.assertEqual(late, [before[0], '💭 Letter', '00:26', pair[3], '00:25', '⏰ Garden', '00:54'])
+        self.assertEqual((masked[0], masked[3], masked[6]), (before[0], pair[3], '00:55'))
+        self.assertNotRegex('|'.join(masked), 'Garden|Letter')
+        adjacent = read('adjacent')
+        self.assertEqual(read('shift'), [before[0], adjacent[1], '00:13', adjacent[3], '00:12', '⏰ Garden', '01:42'])
+        self.assertEqual(read('newtitle'), [before[0], '💭 Letter', '00:14', read('newpair')[3], '00:13', '⏰ Garden', '02:02'])
+
+    def test_indistinguishable_clocks(self):
+        self.cfg.update(agents={'default': '花山春乃'}, show_titles=True)
+        for case, seconds in [('equal', 11), ('capped', 604800)]:
+            with self.subTest(case=case):
+                check = f'const elapsed={seconds};'+'''
+                  const data=document.body.dataset, row=rows[0], at=snapshot.at;
+                  snapshot.mode='A';snapshot.state='busy';snapshot.cron=[1];
+                  function sample(key,delta,turns){
+                    const items=turns.map(name=>['turn',Math.min(604800,elapsed+delta),name]);
+                    items.push(['cron',40+delta,btoa('Garden')]);
+                    Object.assign(snapshot,{at:at+delta,until:at+delta+5,rows:[items[0].slice(0,2)],work:[[items.length,items]]});
+                    render(snapshot.at);
+                    data[key]=[...row.querySelectorAll('small>span')].map(line=>line.textContent).join('|');
+                  }
+                  sample('pair',0,[null,null]);
+                  sample('named',1,[btoa('Letter'),null]);
+                  render(at+7);
+                  sample('fresh',10,[null,null]);
+                  sample('one',11,[null]);
+                '''
+                dom = self.render('idle', check, setup='Math.random=()=>0;')
+                stages = {key: dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+                          for key in ('pair', 'named', 'fresh', 'one')}
+                if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                    (Path(destination)/f'{case}.json').write_text(json.dumps(stages, ensure_ascii=False, indent=2))
+                self.assertNotEqual(stages['pair'][0], stages['pair'][1])
+                self.assertNotEqual(stages['fresh'][0], stages['fresh'][1])
+                self.assertTrue(stages['named'][0].startswith('💭 Letter'))
+                self.assertEqual(stages['one'][1], '⏰ Garden00:51')
+                self.assertTrue(stages['one'][0].endswith('7日以上' if case=='capped' else '00:22'))
+
+    def test_seven_working_first(self):
+        names = ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光', '月丘明里', '朝野小鳥']
+        self.cfg.update(agents={f'person{i}': name for i, name in enumerate(names)}, show_titles=True,
+                        avatars={'person5': 'moon.png', 'person6': 'bird.png'})
+        check = '''
+          const data=document.body.dataset, at=snapshot.at;
+          snapshot.mode='A';snapshot.state='busy';snapshot.gateway=0;
+          snapshot.events=[[at,6,'completed']];snapshot.notice=at;
+          const portraits=rows.map(r=>r.firstElementChild);
+          const replies=[['turn',63,null],['turn',32,null],['task',20,btoa('Plan')]];
+          const jobs=[['cron',92,btoa('Garden')]];
+          function stage(key,groups){
+            snapshot.work=rows.map((_,i)=>[groups[i]?.length||0,groups[i]||[]]);
+            snapshot.rows=snapshot.work.map(([n,list])=>n?list[0].slice(0,2):['idle',null]);
+            snapshot.cron=snapshot.work.map(([,list])=>list.filter(w=>w[0]==='cron').length);
+            snapshot.cron_titles[5]=btoa('Garden');
+            render(snapshot.at);
+            const roster=[...$('roster').children];
+            data[key]=roster.map(r=>r.querySelector('b').textContent).join('|');
+            data[key+'identity']=roster.every(r=>{
+              const i=names.indexOf(r.querySelector('b').textContent), list=groups[i]||[];
+              const clocks=[...r.querySelectorAll('time')].filter(t=>t.textContent).map(t=>t.textContent);
+              return r.firstElementChild===portraits[i] && r.classList.contains('quiet')===!list.length &&
+                (list.length<2||r.children[2].textContent.endsWith('×'+list.length)) &&
+                clocks.join() === (list.length?list.map(([,t])=>duration(t,0)).join():'—');
+            }) && $('events').querySelector('.who')?.textContent===names[6] && $('notice').textContent.includes(names[6]);
+            const labels=[...document.querySelectorAll('article>span,article small>span>span')]
+              .map(el=>el.textContent.split(' ×')[0]);
+            data[key+'unique']=new Set(labels).size===labels.length;
+            data[key+'fit']=roster.at(-1).getBoundingClientRect().bottom<=document.querySelector('footer').getBoundingClientRect().top &&
+              roster.every(r=>r.scrollHeight<=r.clientHeight && [...r.querySelectorAll('b,span,time,small')].every(e=>e.scrollWidth<=e.clientWidth));
+          }
+          stage('idle',{});
+          stage('cron',{5:jobs});
+          stage('mixed',{5:jobs,6:replies});
+          data.detail=rows[6].innerText.replaceAll(/\\s+/g,' ');
+          data.job=rows[5].innerText.replaceAll(/\\s+/g,' ');
+          const lines=()=>[...rows[6].querySelectorAll('small>span>span')].map(e=>e.textContent);
+          const before=lines();render(at+1);data.tick=rows[6].innerText.replaceAll(/\\s+/g,' ');
+          snapshot.at++;snapshot.until++;
+          const later=replies.map(([k,t,v])=>[k,t+1,v]);
+          stage('joined',{1:[['task',1,null]],5:jobs,6:later});
+          data.stable=JSON.stringify(before)===JSON.stringify(lines());
+          Math.random=()=>0.99;snapshot.at+=0.8;snapshot.until+=0.8;
+          later[1][1]++;
+          stage('refresh',{6:[later[1],later[0],later[2]]});
+          data.reversed=lines()[0]===before[1]&&lines()[1]===before[0];
+          later[0][2]=btoa('Letter');stage('late',{6:later});
+          data.latework=lines().join('|');
+          stage('ended',{6:later.slice(1)});data.kept=lines()[0]===before[1];
+          cfg.show_titles=false;render(snapshot.at);data.mask=rows[6].innerText.includes('Plan');cfg.show_titles=true;
+          stage('all',rows.map((_,i)=>[['turn',i,null]]));
+          stage('parallel',rows.map((_,i)=>[...replies.slice(0,2),['turn',i,null]]));
+          data.words=[...document.querySelectorAll('article small>span>span')].map(e=>e.textContent).join('|');
+          stage('done',{});
+        '''
+        options = dict(missing='bird.png', setup='Math.random=()=>0;')
+        dom = self.render('idle', check, window='1920,1280', **options)
+        if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+            for key in ['idle', 'cron', 'mixed', 'joined', 'refresh', 'late', 'ended', 'all', 'parallel', 'done']:
+                start = check.index(f"stage('{key}'")
+                self.render('idle', check[:check.index(';', start)+1], reduced=True,
+                            capture=Path(destination)/f'roster-{key}.png', **options)
+        def value(key):
+            return dom.partition(f'data-{key}="')[2].partition('"')[0]
+        for key, active in [('idle', []), ('cron', [5]), ('mixed', [5, 6]), ('joined', [1, 5, 6]),
+                            ('refresh', [6]), ('late', [6]), ('ended', [6]), ('all', list(range(7))),
+                            ('parallel', list(range(7))), ('done', [])]:
+            with self.subTest(stage=key):
+                order = active + [i for i in range(7) if i not in active]
+                self.assertEqual(value(key).split('|'), [names[i] for i in order])
+                self.assertEqual(value(key+'fit'), 'true')
+                self.assertEqual(value(key+'unique'), 'true')
+                self.assertEqual(value(key+'identity'), 'true')
+        self.assertEqual(value('reversed'), 'true')
+        self.assertRegex(value('detail'), r'朝野小鳥.*×3.*💭 [^0-9 ]{4,} *01:03.*💭 [^0-9 ]{4,} *00:32.*🔥 Plan *00:20')
+        self.assertRegex(value('job'), r'月丘明里.*⏰.*01:32.*Garden')
+        self.assertRegex(value('tick'), r'01:04.*00:33.*00:21')
+        self.assertEqual((value('stable'), value('kept'), value('mask')), ('true', 'true', 'false'))
+        self.assertRegex(value('latework'), r'^💭 Letter\|💭 .+\|🔥 Plan$')
+        for word in value('words').split('|'):
+            self.assertRegex(word, r'^💭 [^0-9０-９# ]{4,}$')
+        self.assertIn('class="who">朝野小鳥<', dom)
+        self.assertIn('id="notice">✅ 朝野小鳥', dom)
+        self.assertIn('moon.png', dom)
+        self.assertIn('<i>朝</i>', dom)
 
     def test_cron_phrases_survive_parallel_count_changes(self):
         self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'})
@@ -504,11 +827,13 @@ class Browser(unittest.TestCase):
         self.assertEqual(start[0], '⏰ 定期の仕事を実行中')
         self.assertTrue(start[1].startswith('⏰ '))
         self.assertNotEqual(start[0], start[1])
-        self.assertEqual(read('many'), start)
-        self.assertEqual(read('single'), start)
+        # Two new detail phrases; neither header is redrawn on either transition.
+        expanded = [*start[:2], str(int(start[2])+2)]
+        self.assertEqual(read('many'), expanded)
+        self.assertEqual(read('single'), expanded)
         self.assertTrue(read('exit')[0].startswith('☕ '))
         self.assertEqual(read('again')[1], start[1])
-        self.assertEqual(int(read('again')[2]), int(start[2])+2)
+        self.assertEqual(int(read('again')[2]), int(expanded[2])+2)
 
     def test_parallel_roster_from_sqlite(self):
         from tests import test_status

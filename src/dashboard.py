@@ -120,7 +120,7 @@ def load(path):
     except ZoneInfoNotFoundError:
         raise ValueError('timezone') from None
     agents = cfg['agents']
-    if not isinstance(agents, dict) or not 1 <= len(agents) <= 5 or not cfg['interfaces']:
+    if not isinstance(agents, dict) or not 1 <= len(agents) <= 7 or not cfg['interfaces']:
         raise ValueError('roster or interfaces')
     for group in [list(agents), cfg['other_profiles'], cfg['boards'], cfg['interfaces']]:
         if (not isinstance(group, list) or any(not isinstance(s, str) or not re.fullmatch(

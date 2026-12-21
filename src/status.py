@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import sqlite3
 import stat
@@ -189,7 +190,7 @@ def turns(path, now, profile, show_titles):
                             metadata[conversation] = (encode_title(title), kind is not None, False)
             except ERRORS:
                 metadata.clear()  # A missing title does not invalidate the lease.
-        return [(start, *metadata.get(key, (None, False, False))) for key, start in starts.items()]
+        return [(key, start, *metadata.get(key, (None, False, False))) for key, start in starts.items()]
 
 
 def resolve_owner(profile, roster, other_profiles=(), aliases=None):
@@ -278,10 +279,10 @@ def cron_ledger(path, now, wedged):
                     fields = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[-1].split()
                     if len(fields) < 20 or fields[0] not in (b'R', b'S', b'D', b'I') or int(fields[19]) != ticks:
                         raise ValueError
-                    runs.append((started, job))
+                    runs.append((started, job, pid, ticks, claimed))
                 except ERRORS:
                     valid = False
-        history = [(started, 'cron_started', job) for started, job in nsmallest(
+        history = [(started, 'cron_started', job) for started, job, *_ in nsmallest(
             3, runs, key=lambda run: (-run[0], run[1])) if started >= now-86400]
         try:
             history.extend(_cron_history(db, now))
@@ -296,17 +297,22 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
         valid = not db.execute('''SELECT 1 FROM task_runs r WHERE r.status='running'
               AND r.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM tasks t
               WHERE t.id=r.task_id AND t.current_run_id=r.id AND t.status='running') LIMIT 1''').fetchone()
-        for owner, expiry, beat, profile, start, running in db.execute('''
+        has_title = show_titles and any(col[1] == 'title' for col in db.execute('PRAGMA table_info(tasks)'))
+        title_col = ("CASE WHEN typeof(t.title)='text' AND length(cast(t.title as blob)) BETWEEN 1 AND 1024 "
+                     "THEN cast(t.title as blob) END") if has_title else 'NULL'
+        for owner, expiry, beat, profile, start, running, raw_title, task, run in db.execute(f'''
                 SELECT t.assignee,t.claim_expires,t.last_heartbeat_at,r.profile,r.started_at,
-                       r.status='running' AND r.ended_at IS NULL
-                FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id AND t.id=r.task_id
+                       r.status='running' AND r.ended_at IS NULL AND count(*) OVER (PARTITION BY t.id)=1,
+                       {title_col},t.id,r.id
+                FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id COLLATE BINARY AND t.id=r.task_id COLLATE BINARY
                 WHERE t.status='running' ORDER BY r.started_at,t.id,r.id'''):
             if (not running or owner != profile or not profile or not now < timestamp(expiry) <= now+901
                     or not timestamp(start) <= now or not start <= timestamp(start if beat is None else beat) <= now
                     or now-(start if beat is None else beat) > 180):
                 valid = False
                 continue
-            work.setdefault(profile, []).append(['task', min(604800, int(now-start)), None])
+            title = encode_title(raw_title.decode('utf-8', 'surrogateescape')) if raw_title and profile in roster else None
+            work.setdefault(profile, []).append(('task', min(604800, int(now-start)), title, (path, task, run, start)))
         waiting, invalid = db.execute('''SELECT count(*) FILTER(WHERE status IN ('todo','ready','blocked')),
             count(*) FILTER(WHERE status IS NULL OR status NOT IN
               ('running','done','archived','todo','ready','blocked','review','triage','scheduled')
@@ -319,9 +325,6 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
             JOIN task_events e ON e.task_id=t.id AND e.created_at=t.completed_at
             WHERE e.kind='completed' AND t.status IN ('done','archived')
             AND t.completed_at BETWEEN ? AND ?''', (now-5, now)).fetchone()
-        has_title = show_titles and any(col[1] == 'title' for col in db.execute('PRAGMA table_info(tasks)'))
-        title_col = ("CASE WHEN typeof(t.title)='text' AND length(cast(t.title as blob)) BETWEEN 1 AND 1024 "
-                     "THEN cast(t.title as blob) END") if has_title else 'NULL'
         events = []
         for when, profile, kind, task_id, run_id, raw_title in db.execute(f'''
                 SELECT DISTINCT e.created_at,r.profile,e.kind,e.task_id,e.run_id,{title_col}
@@ -402,6 +405,7 @@ class Collector:
         self.zone = ZoneInfo(cfg['timezone'])
         self.previous_net = self.last = self.idle_since = self.previous_cpu = None
         self.history = deque(maxlen=301)
+        self.active_keys = {}
         self.watermark = self.identity = None
         self.idle_stamp = self.last_stamp = 0.0
 
@@ -504,22 +508,23 @@ class Collector:
             items = work.get(profile, [])
             has_task = bool(items)
             active = leases.get(profile, [])
-            for start, title, remote, scheduled in active:
+            for conversation, start, title, remote, scheduled in active:
                 # Cron leases corroborate activity; only the ledger identifies attempts.
                 if scheduled and runs:
                     continue
                 if has_task or not consistent or (count and not (remote and count == len(active) and not placeholders)):
                     title = None
-                items.append(['turn', min(604800, int(now-start)), title])
+                items.append(('turn', min(604800, int(now-start)), title, (conversation, start)))
             if not items and count > len(placeholders):
-                items.append(['gateway', None, None])
+                items.append(('gateway', None, None, self.identity))
             if profile in self.roster:
                 i = self.roster.index(profile)
                 cron[i] = len(runs)
-                for start, job in sorted(runs):
-                    items.append(['cron', min(604800, int(now-start)), encode_title(job_names.get(job))])
-                if runs:
-                    cron_titles[i] = items[-len(runs)][2]
+                for attempt in sorted(runs):
+                    start, job = attempt[:2]
+                    items.append(('cron', min(604800, int(now-start)), encode_title(job_names.get(job)), attempt))
+                if runs and len(items) == 1:
+                    cron_titles[i] = items[0][2]
             else:
                 other_cron += len(runs)
             if items or runs:
@@ -535,17 +540,26 @@ class Collector:
         state = ('busy' if aggregate or work else 'idle') if complete else 'unknown'
         rest = ['idle', None] if complete and not aggregate else None
         labels = [None]*len(self.roster)
-        rows, groups = [], []
+        rows, groups, work_keys = [], [], []
+        active_keys = {}
         for i, profile in enumerate(self.roster):
             items = work.get(profile, [])
-            rows.append(items[0][:2] if items else rest)
-            visible = items[:3]
-            if not complete:
-                for item in visible:
-                    item[2] = None
-            if items and items[0][0] == 'turn':
-                labels[i] = items[0][2]
+            visible, keys = [], []
+            # 照合元は収集側だけに留め、表示中の作業にだけ乱数を割り当てる。
+            for kind, seconds, title, identity in items[:3]:
+                key = (profile, kind, identity)
+                if key in active_keys:
+                    key = (key, len(keys))
+                token = self.active_keys.get(key) or secrets.token_urlsafe(12)
+                active_keys[key] = token
+                keys.append(token)
+                visible.append([kind, seconds, title if complete else None])
+            rows.append(visible[0][:2] if visible else rest)
+            if visible and visible[0][0] == 'turn':
+                labels[i] = visible[0][2]
             groups.append([len(items), visible])
+            work_keys.append(keys)
+        self.active_keys = active_keys
         merged = nsmallest(3, kanban_events + cron_events, key=event_sort_key)
         events = [[int(when), who, kind] if title is None else [int(when), who, kind, title]
                   for when, kind, who, title, _, _ in merged]
@@ -559,7 +573,7 @@ class Collector:
         while self.history and self.history[0][0] < now-600:
             self.history.popleft()
         self.history.append([int(now), cpu, memory, *rates])
-        return dict(state=state, gateway=aggregate, titles=labels, rows=rows, work=groups,
+        return dict(state=state, gateway=aggregate, titles=labels, rows=rows, work=groups, work_keys=work_keys,
                     cron=cron, cron_titles=cron_titles, other_cron=other_cron,
                     until=until, at=now, mode='C' if idle else 'A', today=today, waiting=waiting,
                     notice=notice, events=events, history=list(self.history))

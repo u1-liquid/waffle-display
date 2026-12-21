@@ -115,30 +115,85 @@ const phrases={
         '定期の仕事を実行中','定期便が稼働中','定例の仕事に奮闘中','定期作業をこつこつと','定期便の出番です'],
   idle:['のんびり待機中','お声がけ待ち','出番を待ってます','ゆったり待機中','次のご用を待ってます',
         '静かに待機中','お呼びを待ってます','ひと息ついて待機中','いつでもどうぞ','ちょこんと待機中'],
-  missing:['待機中','情報待ち','更新待ち','状況待ち','データ待ち'],
+  missing:['待機中','情報待ち','更新待ち','状況待ち','データ待ち','確認待ち','受信待ち'],
   notice:['一丁あがり！','お仕事完了！','できました！','ひとつ片付きました','仕上がりました！',
           'いっちょ完了！','ひと仕事おしまい！','やり遂げました！','タスク完了！','ひと仕事できました']
 };
 const icons={turn:'💭',gateway:'⚙️',task:'🔥',cron:'⏰',idle:'☕',missing:'☕'};
 const pick=choices=>choices[Math.floor(Math.random()*choices.length)];
-const activity = [];
+let activity = [];
 
-function activityLabels(s) {
-  const states=names.map((_,i)=>s?.rows[i]?.[0]??'missing');
-  // 後ろの行でも状態が変わらなければ、先にその文言を確保する。
-  const used=new Set();
-  states.forEach((state,i)=>{
-    if(activity[i]?.state===state) used.add(activity[i].label);
-  });
-  return states.map((state,i)=>{
-    if(activity[i]?.state!==state){
-      const choices=phrases[state].filter(label=>!used.has(label));
-      const label=state==='missing'?choices[0]:pick(choices);
-      activity[i] = {state, label};
-      used.add(label);
+function matchDetails(current,previous){
+  if(current[0]?.key) return current.map(slot=>previous.find(old=>old.key===slot.key));
+  // 照合キーがない旧形式のデータに限り、経過時間から推定する。
+  // 各行は最大3件。先頭から選ぶと、後続の唯一の候補を奪うことがある。
+  // 経過秒の切り捨て誤差内で、対応数が最多、次に開始時刻の差が最小の組を選ぶ。
+  let best=[], count=-1, distance=Infinity;
+  function visit(matches,remaining,n,total){
+    if(matches.length===current.length){
+      if(n>count||n===count&&total<distance){
+        best=matches;
+        count=n;
+        distance=total;
+      }
+      return;
     }
-    return `${icons[state]} ${activity[i].label}`;
+    const slot=current[matches.length];
+    for(const old of remaining){
+      const gap=Math.abs(old.start-slot.start);
+      if(old.kind===slot.kind&&gap<1){
+        visit([...matches,old],remaining.filter(item=>item!==old),n+1,total+gap);
+      }
+    }
+    visit([...matches,null],remaining,n,total);
+  }
+  visit([],previous,0,0);
+  return best;
+}
+
+function activityLabels(s,show) {
+  const used=new Set();
+  const headers=names.map((_,i)=>({kind:s?.rows[i]?.[0]??'missing'}));
+  const details=headers.map((_,i)=>{
+    const items=s?.work?.[i]?.[1]??[];
+    // 単独表示中は、継続中の明細の文言だけを予約し、新たに抽選しない。
+    if(items.length===1&&s.work_keys) return [{kind:items[0][0],key:s.work_keys[i][0]}];
+    if(items.length<2) return [];
+    return items.map(([kind,seconds,encoded],j)=>{
+      const start=seconds===null||seconds===604800?0:s.at-seconds;
+      const title=show&&sessionTitle(encoded);
+      if(title) used.add(title);
+      return {kind,start,title,key:s.work_keys?.[i][j]};
+    });
   });
+  // 表示順が変わっても、継続中の作業の文言を先に確保する。
+  function reserve(slot,old){
+    if(!slot.title&&old?.label&&old.kind===slot.kind&&!used.has(old.label)){
+      slot.label=old.label;
+      used.add(slot.label);
+    }
+  }
+  headers.forEach((header,i)=>{
+    reserve(header,activity[i]?.header);
+    const matches=matchDetails(details[i],activity[i]?.details??[]);
+    details[i].forEach((slot,j)=>reserve(slot,matches[j]));
+  });
+  for(const slot of headers.concat(details.filter(group=>group.length>1).flat())){
+    const {kind,title}=slot;
+    if(!title&&!slot.label){
+      for(const prefix of ['','ただいま','今も']){
+        const choices=phrases[kind].map(p=>prefix+p).filter(p=>!used.has(p));
+        if(!choices.length) continue;
+        slot.label=kind==='missing'?choices[0]:pick(choices);
+        used.add(slot.label);
+        break;
+      }
+    }
+    slot.text=`${icons[kind]} ${title||slot.label}`;
+  }
+  // タイトル付きの作業も照合に含めるが、タイトル自体は次回に持ち越さない。
+  activity=headers.map((header,i)=>({header,details:details[i].map(({kind,start,label,key})=>({kind,start,label,key}))}));
+  return {headers,details};
 }
 
 const rows = names.map((name, i) => {
@@ -146,7 +201,7 @@ const rows = names.map((name, i) => {
   for(const tag of ['i','b','span','time','small']) row.append(document.createElement(tag));
   row.children[0].textContent = [...name][0];
   row.children[1].textContent = name;
-  row.style.setProperty('--color',['#7474a8','#416f74','#976259','#926383','#556f99'][i]);
+  row.style.setProperty('--color',['#7474a8','#416f74','#976259','#926383','#556f99','#527950','#946838'][i]);
   if(cfg.avatars[i]){
     const avatar=new Image();
     avatar.alt='';
@@ -198,7 +253,7 @@ function validGroup(group,row,jobs){
   if(!n) return !row||row[0]==='idle';
   if(!row||!items.every(item=>Array.isArray(item)&&item.length===3&&
     (item[0]==='gateway'?item[1]===null:['turn','task','cron'].includes(item[0])&&integer(item[1],604800))&&
-    (item[2]===null||['turn','cron'].includes(item[0])&&typeof item[2]==='string'&&item[2].length<=256))) return false;
+    (item[2]===null||item[0]!=='gateway'&&typeof item[2]==='string'&&item[2].length<=256))) return false;
   const shown=items.filter(item=>item[0]==='cron').length;
   return items[0][0]===row[0]&&items[0][1]===row[1]&&shown<=jobs&&jobs-shown<=n-items.length;
 }
@@ -215,6 +270,9 @@ function valid(s){
       ||(['turn','task'].includes(r[0])||r[0]==='cron'&&s.cron[i]>0)&&integer(r[1],604800)))
     && (s.work===undefined||Array.isArray(s.work)&&s.work.length===names.length
       &&s.work.every((group,i)=>validGroup(group,s.rows[i],s.cron[i])))
+    && (s.work_keys===undefined||s.work&&Array.isArray(s.work_keys)&&s.work_keys.length===names.length
+      &&s.work_keys.every((keys,i)=>Array.isArray(keys)&&keys.length===s.work[i][1].length
+        &&new Set(keys).size===keys.length&&keys.every(k=>typeof k==='string'&&/^[A-Za-z0-9_-]{16}$/.test(k))))
     && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&(e.length===3||e.length===4)
       &&integer(e[0],s.at)&&validOwner(e[1])&&eventKinds.includes(e[2])
       &&(e.length===3||e[3]===null||typeof e[3]==='string'&&e[3].length<=256))
@@ -333,8 +391,8 @@ function render(now = Date.now() / 1000) {
   const other = s?.other_cron ? ` · 表示外のCRON ×${s.other_cron}` : '';
   const running=s?.state==='busy'&&s.work?.reduce((sum,[n])=>sum+n,0);
   text('total', ` / ${names.length} 人${running?` · ${running} 件実行中`:''}${other}`);
-  const labels=activityLabels(s);
   const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
+  const {headers,details}=activityLabels(s,show);
   const delta=s?Math.floor(now-s.at):0;
   rows.forEach((el,i)=>{
     const r = s?.rows[i], busy = r && r[0] !== 'idle';
@@ -342,12 +400,11 @@ function render(now = Date.now() / 1000) {
     const [n,items]=s?.work?.[i]??[0,[]];
     el.classList.toggle('parallel',n>1);
     if(n>1){
-      el.children[2].textContent=`${labels[i]} ×${n}`;
+      el.children[2].textContent=`${headers[i].text} ×${n}`;
       el.children[3].textContent=n>items.length?`ほか${n-items.length}件`:'';
-      el.children[4].replaceChildren(...items.map(([kind,seconds,encoded])=>{
+      el.children[4].replaceChildren(...items.map(([,seconds],j)=>{
         const line=document.createElement('span'), name=document.createElement('span'), clock=document.createElement('time');
-        const title=show&&sessionTitle(encoded);
-        name.textContent=icons[kind]+' '+(title||{turn:'応答',task:'タスク',gateway:'作業',cron:'CRON'}[kind]);
+        name.textContent=details[i][j].text;
         clock.textContent=duration(seconds,delta);
         line.append(name,clock);
         return line;
@@ -355,7 +412,7 @@ function render(now = Date.now() / 1000) {
       return;
     }
     const jobs=s?.cron[i];
-    let label=labels[i];
+    let label=headers[i].text;
     if(jobs){
       label += r[0] === 'cron' ? ' CRON' : ' + CRON';
       if(jobs>1) label+=` ×${jobs}`;
@@ -365,8 +422,11 @@ function render(now = Date.now() / 1000) {
     el.children[3].textContent=duration(r?.[1]??null,delta);
     const turn=show&&r?.[0]==='turn'&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
     const job=show&&jobs&&Array.isArray(s.cron_titles)&&s.cron_titles.length===names.length?sessionTitle(s.cron_titles[i]):'';
-    el.children[4].textContent=[turn,job].filter(Boolean).join(' · ');
+    const task=show&&r?.[0]==='task'&&sessionTitle(items[0]?.[2]);
+    el.children[4].textContent=[turn,task,job].filter(Boolean).join(' · ');
   });
+  const ordered=rows.slice().sort((a,b)=>a.classList.contains('quiet')-b.classList.contains('quiet'));
+  if(ordered.some((row,i)=>row!==$('roster').children[i])) $('roster').replaceChildren(...ordered);
 
   const history = s?.history ?? [], latest = history.at(-1);
   const value = i => latest?.[i] == null ? '—' : latest[i] + '%';
@@ -420,7 +480,10 @@ function render(now = Date.now() / 1000) {
     s.gateway ? 'ゲートウェイ稼働　' + s.gateway : s.state === 'busy' ? '作業中' : '待機確認中');
   if (s?.notice > seen && s.notice <= now && now - s.notice < 4) {
     seen = s.notice;
-    text('notice', '✅ ' + pick(phrases.notice));
+    const matches=s.events.filter(([when,,kind])=>when===seen&&kind==='completed');
+    const who=matches.length===1?matches[0][1]:null;
+    const name=typeof who==='string'?who:names[who];
+    text('notice', '✅ ' + (name?name+'　':'') + pick(phrases.notice));
   }
   $('notice').hidden = !s || now >= seen + 4 || now < seen;
 }

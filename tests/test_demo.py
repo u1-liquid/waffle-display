@@ -34,6 +34,16 @@ class Demo(unittest.TestCase):
             self.assertIn('Pacific/Auckland', page)
             self.assertNotIn('latitude', page)
 
+    def test_seven_members(self):
+        names = ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光', '月丘明里', '朝野小鳥']
+        agents = {f'person{i}': name for i, name in enumerate(names)}
+        cfg = self.load(agents=agents)
+        self.assertEqual(list(cfg['agents'].values()), names)
+        self.assertEqual(len(dashboard.demo(cfg, 'busy')['work']), 7)
+        for extra in [agents | {'extra': '青山空'}, agents | {'person6': '朝野\u202e小鳥'}]:
+            with self.assertRaises(ValueError):
+                self.load(agents=extra)
+
     def test_legacy_settings(self):
         for key in ('locale', 'brand', 'avatars', 'display', 'outputs'):
             self.settings.pop(key, None)

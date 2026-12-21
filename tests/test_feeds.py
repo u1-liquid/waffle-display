@@ -326,6 +326,16 @@ class Feeds(unittest.TestCase):
                     history=[[self.now-i, 100, 100, 99999999999, 99999999999] for i in range(301)])
         dashboard.publish(self.path, self.cfg, view)
         self.assertEqual(kiosk.read_feed(self.path, dashboard.revision(self.cfg), 24576), view)
+        self.cfg['agents'].update(birch='白木春子', cedar='杉山秋人')
+        view.update(titles=[title]*7, cron_titles=[None]*7, cron=[9999]*7,
+                    rows=[['turn', 604800]]*7, work=[[19998, [['turn', 604800, title]]*3]]*7)
+        dashboard.publish(self.path, self.cfg, view)
+        self.assertLessEqual(self.path.stat().st_size, 24576)
+        self.assertEqual(kiosk.read_feed(self.path, dashboard.revision(self.cfg), 24576), view)
+        view['work_keys'] = [[f'{i}-{j:014}' for j in range(3)] for i in range(7)]
+        dashboard.publish(self.path, self.cfg, view)
+        self.assertLessEqual(self.path.stat().st_size, 24576)
+        self.assertEqual(kiosk.read_feed(self.path, dashboard.revision(self.cfg), 24576), view)
 
     @patch('kiosk.subprocess.run')
     @patch('kiosk.subprocess.check_output')

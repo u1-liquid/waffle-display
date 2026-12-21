@@ -31,6 +31,14 @@ article.parallel:has(small:not(:empty)){grid-template-columns:90px 340px minmax(
 .parallel small>span{display:flex;gap:16px;align-items:center;line-height:38px}
 .parallel small span span{flex:1;overflow:hidden;text-overflow:ellipsis}
 .parallel small time{font-size:25px}
+#roster:has(>:nth-child(6)){
+  article{height:92px;font-size:30px}
+  article.quiet{height:82px}
+  article:has(small:not(:empty)){grid-template-rows:48px 34px}
+  article.parallel{grid-template-columns:90px 400px minmax(0,1fr)}
+  article.parallel small>span{line-height:29px;font-size:22px}
+  article.parallel small time{font-size:22px}
+}
 .quiet,.quiet span,.quiet time{color:var(--dim)}.quiet b{font-weight:400}.quiet i{background:#292b3d;color:var(--dim)}
 aside{padding:36px 40px;background:#1c1e30;border-radius:25px;align-self:start;height:756px}
 aside:has(.work){padding:26px 40px;height:768px}

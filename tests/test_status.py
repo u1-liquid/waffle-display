@@ -120,6 +120,37 @@ class CollectorTest(unittest.TestCase):
         self.sql(path, '''INSERT INTO executions SELECT 'second',status,pid,process_started_at,
             claimed_at,'2027-01-15T08:00:02Z',NULL,NULL,0 FROM executions''')
 
+    def test_active_keys_are_private_and_retired(self):
+        self.parallel()
+        self.cfg['show_titles'] = False
+        self.sql(self.board, '''
+            INSERT INTO tasks VALUES('private-task','art','running',1,1800000600,NULL,NULL);
+            INSERT INTO task_runs VALUES(1,'private-task','art','running',1799999990,NULL);
+        ''')
+        view = self.sample(4)
+        keys = view['work_keys']
+        tokens = [token for group in keys for token in group]
+        self.assertEqual(len(set(tokens)), 6)
+        for token in tokens:
+            self.assertRegex(token, r'^[A-Za-z0-9_-]{16}$')
+            self.assertNotIn(token, json.dumps([view['events'], view['history']]))
+        self.assertNotRegex(json.dumps(view), 'private-|twin|Redraw|Report|Morning|Evening')
+        self.cfg['show_titles'] = True
+        self.assertEqual(self.sample(5)['work_keys'], keys)
+        self.sql(self.state, 'DELETE FROM session_turn_leases')
+        self.sql(self.board, "UPDATE tasks SET status='archived'; UPDATE task_runs SET status='done'")
+        self.sql(self.root/'cron'/'executions.db', "UPDATE executions SET status='completed'")
+        remaining = self.sample(6)
+        self.assertEqual(remaining['work_keys'], [[], keys[1][1:]])
+        for token in keys[0]+keys[1][:1]:
+            self.assertNotIn(token, json.dumps(remaining))
+        self.sql(self.state, "INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300)")
+        self.sql(self.root/'cron'/'executions.db', "UPDATE executions SET status='running'")
+        self.sql(self.board, "UPDATE tasks SET status='running'; UPDATE task_runs SET status='running'")
+        restarted = self.sample(7)['work_keys']
+        self.assertTrue(set(tokens).isdisjoint(restarted[0]+restarted[1][:1]))
+        self.assertEqual(restarted[1][1:], keys[1][1:])
+
     def test_parallel_runs_keep_their_own_names_and_clocks(self):
         self.parallel()
         view = self.sample(4)
@@ -128,6 +159,7 @@ class CollectorTest(unittest.TestCase):
             [3, [turn, turn, ['cron', 4, status.encode_title('Report')]]],
             [2, [['cron', 4, status.encode_title('Morning')], ['cron', 2, status.encode_title('Evening')]]]])
         self.assertNotIn('private-id', json.dumps(view))
+        self.assertEqual(view['cron_titles'], [None, None])
         self.sql(self.state, "UPDATE sessions SET hidden=1 WHERE id='item'")
         self.assertEqual(self.sample(5)['work'][0][1][:2],
                          [['turn', 15, None], ['turn', 15, turn[2]]])
@@ -365,6 +397,24 @@ class CollectorTest(unittest.TestCase):
         self.sql(self.state, '''UPDATE sessions SET source=char(9)||'Cron';
             INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300)''')
         self.assertEqual(self.sample(0)['work'], [[1, [['turn', 10, None]]]])
+
+    def test_running_task_title_requires_current_run_and_owner(self):
+        self.sql(self.board, '''
+            ALTER TABLE tasks ADD COLUMN title TEXT;
+            INSERT INTO tasks VALUES('private-task','default','running',7,1800000600,NULL,NULL,'庭の設計');
+            INSERT INTO task_runs VALUES(7,'private-task','default','running',1799999990,NULL);
+        ''')
+        self.assertIsNone(self.sample(0)['work'][0][1][0][2])
+        self.cfg['show_titles'] = True
+        self.assertEqual(self.sample(2)['work'][0][1], [['task', 12, status.encode_title('庭の設計')]])
+        self.sql(self.board, 'INSERT INTO task_runs SELECT * FROM task_runs')
+        self.assertNotIn(status.encode_title('庭の設計'), json.dumps(self.sample(3)))
+        self.sql(self.board, 'DELETE FROM task_runs WHERE rowid=2')
+        for change in ["profile='other'", "profile='default',task_id='different'", "task_id='private-task',id=8"]:
+            self.sql(self.board, 'UPDATE task_runs SET '+change)
+            view = self.sample(4)
+            self.assertEqual(view['state'], 'unknown')
+            self.assertNotIn(status.encode_title('庭の設計'), json.dumps(view))
 
     def test_activity(self):
         self.sql(self.board, '''
