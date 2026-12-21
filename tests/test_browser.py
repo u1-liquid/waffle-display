@@ -192,6 +192,7 @@ class Browser(unittest.TestCase):
     def test_japanese_activity_choices_and_fit(self):
         self.cfg['show_titles'] = True
         dom = self.render('busy', '''
+          delete snapshot.work;
           const result=document.body.dataset, at=snapshot.at;
           const states=['turn','task','gateway','cron','idle','notice'];
           const samples=states.map(()=>[]), overflow=[];
@@ -240,6 +241,7 @@ class Browser(unittest.TestCase):
 
     def test_japanese_roster_reservations(self):
         dom = self.render('busy', '''
+          delete snapshot.work;snapshot.cron.fill(0);
           const result=document.body.dataset, at=snapshot.at;
           function record(key,now=at){
             render(now);
@@ -352,6 +354,7 @@ class Browser(unittest.TestCase):
     def test_title_as_plain_text(self):
         self.cfg['show_titles'] = True
         view = dashboard.demo(self.cfg, 'busy')
+        view.pop('work', None)
         view['titles'][0] = status.encode_title('JST 認証コード <b>token</b>')
         dom = self.render(None, view=view)
         self.assertIn('>JST 認証コード &lt;b&gt;token&lt;/b&gt;<', dom)
@@ -360,6 +363,7 @@ class Browser(unittest.TestCase):
     def test_missing_row_during_work_and_expiry(self):
         self.cfg['show_titles'] = True
         dom = self.render('busy', '''
+          delete snapshot.work;snapshot.cron.fill(0);
           const at=snapshot.at;
           const row=i=>[rows[i].querySelector('span').textContent,rows[i].lastChild.textContent].join(':');
           snapshot.rows[0]=['cron',1];snapshot.cron[0]=1;snapshot.cron_titles[0]=btoa('Garden');
@@ -476,8 +480,100 @@ class Browser(unittest.TestCase):
         self.assertIn('data-cleared=" / 5 人"', body)
         self.assertIn('data-expired=" / 5 人"', body)
 
+    def test_busy_demo_shows_parallel_work(self):
+        dom = self.render('busy')
+        self.assertIn('id="active">2</em><small id="total"> / 5 人 · 5 件実行中<', dom.partition('</h1>')[0])
+
+    def test_cron_phrases_survive_parallel_count_changes(self):
+        self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'})
+        dom = self.render('idle', '''
+          const data=document.body.dataset, at=snapshot.at;
+          snapshot.mode='A';snapshot.state='busy';
+          function record(key,n){
+            snapshot.rows=[n?['cron',2]:['idle',null],['cron',3]];
+            snapshot.cron=[n,1];
+            snapshot.work=[[n,[['cron',2,null],['cron',1,null]].slice(0,n)],[1,[['cron',3,null]]]];
+            render(at);render(at+1);
+            data[key]=rows.map(r=>r.querySelector('span').textContent.split(/ CRON| ×/)[0]).join('|')+'|'+draws;
+          }
+          record('start',1);record('many',2);record('single',1);record('exit',0);record('again',1);
+        ''', setup='let draws=0; Math.random=()=>{draws++;return 0.5};').partition('<section')[0]
+        def read(key):
+            return dom.partition(f'data-{key}="')[2].partition('"')[0].split('|')
+        start = read('start')
+        self.assertEqual(start[0], '⏰ 定期の仕事を実行中')
+        self.assertTrue(start[1].startswith('⏰ '))
+        self.assertNotEqual(start[0], start[1])
+        self.assertEqual(read('many'), start)
+        self.assertEqual(read('single'), start)
+        self.assertTrue(read('exit')[0].startswith('☕ '))
+        self.assertEqual(read('again')[1], start[1])
+        self.assertEqual(int(read('again')[2]), int(start[2])+2)
+
+    def test_parallel_roster_from_sqlite(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.parallel()
+        self.cfg.update(show_titles=True, cron_names=source.cfg['cron_names'],
+                        agents=source.cfg['agents'] | {'oak': 'Oak', 'ash': 'Ash', 'elm': 'Elm'})
+        source.cfg = self.cfg
+        source.gateway['served_profiles'] = list(self.cfg['agents'])
+        for profile in list(self.cfg['agents'])[2:]:
+            home = source.root/'profiles'/profile
+            home.mkdir(parents=True)
+            source.sql(home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at,expires_at)')
+        source.reader = status.Collector(source.root, self.cfg)
+        source.sql(source.state, "UPDATE sessions SET title='"+'庭'*48+"' WHERE id='twin'")
+        view = source.sample(4)
+        source.sql(source.state, "DELETE FROM session_turn_leases WHERE conversation_id='item'")
+        two = source.sample(6)
+        source.sql(source.state, 'DELETE FROM session_turn_leases')
+        one = source.sample(8)
+        for home in (source.root, source.root/'profiles'/'art'):
+            source.sql(home/'cron'/'executions.db', "UPDATE executions SET status='completed'")
+        idle = source.sample(10)
+        for offset in range(12, 71, 2):
+            ambient = source.sample(offset)
+        dom = self.render(None, '''
+          pending.addEventListener('load',()=>{
+            const data=document.body.dataset, rect=e=>e.getBoundingClientRect();
+            const read=()=>rows.slice(0,2).map(r=>r.innerText.replaceAll(/\\s+/g,' ')).join('|');
+            data.heading=$('active').textContent+$('total').textContent;
+            data.start=read();render(snapshot.at+1);data.tick=read();
+            data.fit=rect(rows[4]).bottom<=rect(document.querySelector('footer')).top &&
+              rect(rows[2]).height<rect(rows[0]).height && rows.every(r=>r.scrollWidth<=r.clientWidth
+                && r.scrollHeight<=r.clientHeight) && [...rows[0].querySelectorAll('time')]
+                .filter(t=>t.offsetWidth).length===3;
+            snapshot.work[0][0]=17;render(snapshot.at);data.overflow=read();
+            cfg.show_titles=false;render(snapshot.at);data.mask=read();cfg.show_titles=true;
+            for(const [key,value] of Object.entries('''+json.dumps(dict(two=two,one=one,idle=idle,ambient=ambient))+''')){
+              snapshot=value;render(value.at);data[key]=document.body.dataset.mode+'|'+read();
+            }
+          });
+        ''', view=view, window='1920,1280', setup='Math.random=()=>0;').partition('<section')[0]
+        def value(key):
+            return dom.partition(f'data-{key}="')[2].partition('"')[0]
+        self.assertEqual(value('heading'), '2 / 5 人 · 5 件実行中')
+        self.assertRegex(value('start'), r'×3.*Redraw the garden\s*00:14.*庭+\s*00:14.*⏰.*Report\s*00:04.*×2.*Morning\s*00:04.*Evening\s*00:02')
+        self.assertRegex(value('tick'), r'Report\s*00:05.*Evening\s*00:03')
+        self.assertEqual(value('fit'), 'true')
+        self.assertIn('ほか14件', value('overflow'))
+        self.assertNotRegex(value('mask'), 'Redraw|庭|Report|Morning|Evening')
+        self.assertNotIn('Redraw', value('two'))
+        self.assertRegex(value('two'), r'×2.*庭+\s*00:16.*Report\s*00:06')
+        self.assertNotIn('庭', value('one'))
+        self.assertRegex(value('one'), r'⏰ .*00:08.*Report')
+        self.assertTrue(value('idle').startswith('A|'))
+        self.assertNotIn('⏰', value('idle'))
+        self.assertTrue(value('ambient').startswith('C|'))
+
     def test_cron_roster(self):
         view = dashboard.demo(self.cfg, 'busy')
+        view.pop('work', None)
+        view['rows'][2] = ['gateway', None]
         view['rows'][0] = ['cron', 62]
         view['cron'][:3] = [1, 2, 1]
         view['cron_titles'][0] = status.encode_title('Garden <b>report</b>')
@@ -512,6 +608,7 @@ class Browser(unittest.TestCase):
     def test_titles_and_expiry(self):
         self.cfg['show_titles'] = True
         dom = self.render('busy', '''
+          delete snapshot.work;
           const at=snapshot.at;
           snapshot.titles[0]=btoa('Garden plan');render(at);
           document.body.dataset.safe=rows[0].lastChild.textContent;

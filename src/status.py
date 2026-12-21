@@ -149,18 +149,26 @@ def consistent_identity(source, kind, chat, thread, key):
     return fields[4:] == parts[2:] or (fields[5:] == parts[2:] and bool(re.fullmatch(r'[^\s\x00-\x1f]+', fields[4])))
 
 
-def turns(path, now, profile):
+def turns(path, now, profile, show_titles):
     with database(path) as db:
-        starts = []
-        for start, end in db.execute('select acquired_at,expires_at from session_turn_leases'):
+        starts = {}
+        key = 'conversation_id' if any(c[1] == 'conversation_id' for c in db.execute(
+            'pragma table_info(session_turn_leases)')) else 'NULL'
+        for conversation, start, end in db.execute(f'''SELECT {key},acquired_at,expires_at
+                FROM session_turn_leases ORDER BY acquired_at,1 COLLATE BINARY'''):
             if not timestamp(start) <= now or not start < timestamp(end) <= now+301 or 0 < end-now <= 60:
                 raise ValueError
             if end > now:
-                starts.append(start)
-        if len(starts) == 1 and profile is not None:
+                if conversation in starts and starts[conversation] != start:
+                    raise ValueError
+                starts[conversation] = start
+                if len(starts) > 9999:
+                    raise ValueError
+        metadata = {}
+        if starts and key != 'NULL':
             try:
-                rows = db.execute('''SELECT s.source,s.chat_type,s.chat_id,s.thread_id,s.session_key,
-                    CASE WHEN lower(trim(s.source)) <> 'cron'
+                rows = db.execute('''SELECT l.conversation_id,s.source,s.chat_type,s.chat_id,s.thread_id,s.session_key,
+                    CASE WHEN ? AND lower(trim(s.source)) <> 'cron'
                          AND length(cast(s.title as blob)) BETWEEN 1 AND 1024 THEN s.title END
                     FROM session_turn_leases l JOIN sessions s ON s.id=l.conversation_id COLLATE BINARY
                     WHERE l.expires_at>? AND s.profile_name=? COLLATE BINARY
@@ -168,12 +176,20 @@ def turns(path, now, profile):
                     AND length(trim(l.conversation_id))>0 AND instr(l.conversation_id,char(0))=0
                     AND s.hidden=0 AND s.archived=0 AND s.ended_at IS NULL
                     AND s.auto_archived=0 AND s.expiry_finalized=0 AND s.parent_session_id IS NULL
-                    LIMIT 2''', (now, profile)).fetchall()
-                if len(rows) == 1 and consistent_identity(*rows[0][:5]):
-                    return starts[0], (encode_title(rows[0][5]), rows[0][1] is not None)
+                    LIMIT 10000''', (show_titles, now, profile)).fetchall()
+                if len(rows) < 10000:
+                    for conversation, source, kind, chat, thread, session, title in rows:
+                        scheduled = isinstance(source, str) and source.strip().lower() == 'cron'
+                        if conversation in metadata:
+                            # Repeated joins cannot authorize a title, but can agree on cron provenance.
+                            metadata[conversation] = (None, False, scheduled and metadata[conversation][2])
+                        elif scheduled or not consistent_identity(source, kind, chat, thread, session):
+                            metadata[conversation] = (None, False, scheduled)
+                        else:
+                            metadata[conversation] = (encode_title(title), kind is not None, False)
             except ERRORS:
-                pass  # A missing title does not invalidate the lease.
-        return min(starts, default=None), None
+                metadata.clear()  # A missing title does not invalidate the lease.
+        return [(start, *metadata.get(key, (None, False, False))) for key, start in starts.items()]
 
 
 def resolve_owner(profile, roster, other_profiles=(), aliases=None):
@@ -284,13 +300,13 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
                 SELECT t.assignee,t.claim_expires,t.last_heartbeat_at,r.profile,r.started_at,
                        r.status='running' AND r.ended_at IS NULL
                 FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id AND t.id=r.task_id
-                WHERE t.status='running' '''):
+                WHERE t.status='running' ORDER BY r.started_at,t.id,r.id'''):
             if (not running or owner != profile or not profile or not now < timestamp(expiry) <= now+901
                     or not timestamp(start) <= now or not start <= timestamp(start if beat is None else beat) <= now
                     or now-(start if beat is None else beat) > 180):
                 valid = False
                 continue
-            work[profile] = ['task', min(604800, int(now-start))]
+            work.setdefault(profile, []).append(['task', min(604800, int(now-start)), None])
         waiting, invalid = db.execute('''SELECT count(*) FILTER(WHERE status IN ('todo','ready','blocked')),
             count(*) FILTER(WHERE status IS NULL OR status NOT IN
               ('running','done','archived','todo','ready','blocked','review','triage','scheduled')
@@ -427,17 +443,15 @@ class Collector:
             self.history.clear()
         self.previous_net, rates = network(self.previous_net, tick-mono if continuous else 0, self.cfg['interfaces'])
         midnight = datetime.fromtimestamp(now, self.zone).replace(hour=0, minute=0, second=0, microsecond=0, fold=0).timestamp()
-        work, kanban_events, cron_events, titles = {}, [], [], {}
+        work, kanban_events, cron_events, leases = {}, [], [], {}
         other_profiles = set(self.cfg['other_profiles'])
         aliases = self.cfg.get('activity_aliases', {})
         complete = True
         for profile in self.profiles:
             directory = self.root if profile == 'default' else self.root/'profiles'/profile
             try:
-                label = profile if self.cfg['show_titles'] and profile in self.roster else None
-                start, titles[profile] = turns(directory/'state.db', now, label)
-                if start:
-                    work[profile] = ['turn', min(604800, int(now-start))]
+                leases[profile] = turns(directory/'state.db', now, profile,
+                                        self.cfg['show_titles'] and profile in self.roster)
             except ERRORS:
                 complete = False
         today = waiting = latest = 0
@@ -451,7 +465,8 @@ class Collector:
                 tasks, valid, pending, count, end, recent = board(
                     directory/'kanban.db', now, midnight, self.roster, other_profiles, aliases, self.cfg['show_titles'])
                 complete &= valid
-                work.update(tasks)
+                for owner, items in tasks.items():
+                    work.setdefault(owner, []).extend(items)
                 today += count
                 waiting += pending
                 latest = max(latest, timestamp(end) if end is not None else 0)
@@ -475,32 +490,40 @@ class Collector:
             until = min(until, self.last_stamp+90)
         except ERRORS:
             complete = False
+        consistent = aggregate == sum(count for count, _ in scoped.values())
         for profile in self.profiles:
-            placeholders = None
-            if profile in scoped:
-                count, placeholders = scoped[profile]
-                if count > len(placeholders):
-                    work.setdefault(profile, ['gateway', None])
+            count, placeholders = scoped.get(profile, (0, []))
             directory = self.root if profile == 'default' else self.root/'profiles'/profile
             try:
                 runs, hist, valid = cron_ledger(directory/'cron'/'executions.db', now, wedged)
             except ERRORS:
-                complete = False
-                continue
-            if placeholders is not None:
-                complete &= valid and len(runs) >= len(placeholders)
-                if runs:
-                    start, job = min(runs)
-                    work.setdefault(profile, ['cron', min(604800, int(now-start))])
-                    if profile in self.roster:
-                        i = self.roster.index(profile)
-                        cron[i] = len(runs)
-                        if self.cfg['show_titles']:
-                            cron_titles[i] = encode_title(self.cfg['cron_names'].get(profile, {}).get(job))
-                    else:
-                        other_cron += len(runs)
+                runs, hist, valid = [], [], False
+            complete &= valid and len(runs) >= len(placeholders)
             who = resolve_owner(profile, self.roster, other_profiles, aliases)
             job_names = self.cfg['cron_names'].get(profile, {}) if self.cfg['show_titles'] else {}
+            items = work.get(profile, [])
+            has_task = bool(items)
+            active = leases.get(profile, [])
+            for start, title, remote, scheduled in active:
+                # Cron leases corroborate activity; only the ledger identifies attempts.
+                if scheduled and runs:
+                    continue
+                if has_task or not consistent or (count and not (remote and count == len(active) and not placeholders)):
+                    title = None
+                items.append(['turn', min(604800, int(now-start)), title])
+            if not items and count > len(placeholders):
+                items.append(['gateway', None, None])
+            if profile in self.roster:
+                i = self.roster.index(profile)
+                cron[i] = len(runs)
+                for start, job in sorted(runs):
+                    items.append(['cron', min(604800, int(now-start)), encode_title(job_names.get(job))])
+                if runs:
+                    cron_titles[i] = items[-len(runs)][2]
+            else:
+                other_cron += len(runs)
+            if items or runs:
+                work[profile] = items
             for when, kind, job in hist:
                 title = encode_title(job_names.get(job))
                 cron_events.append((when, kind, who, title, profile, job))
@@ -512,13 +535,17 @@ class Collector:
         state = ('busy' if aggregate or work else 'idle') if complete else 'unknown'
         rest = ['idle', None] if complete and not aggregate else None
         labels = [None]*len(self.roster)
-        if state == 'busy' and aggregate == sum(count for count, _ in scoped.values()):
-            for i, profile in enumerate(self.roster):
-                if titles[profile] and work[profile][0] == 'turn':
-                    title, remote = titles[profile]
-                    count, placeholders = scoped[profile]
-                    if not count or (remote and count == 1 and not placeholders):
-                        labels[i] = title
+        rows, groups = [], []
+        for i, profile in enumerate(self.roster):
+            items = work.get(profile, [])
+            rows.append(items[0][:2] if items else rest)
+            visible = items[:3]
+            if not complete:
+                for item in visible:
+                    item[2] = None
+            if items and items[0][0] == 'turn':
+                labels[i] = items[0][2]
+            groups.append([len(items), visible])
         merged = nsmallest(3, kanban_events + cron_events, key=event_sort_key)
         events = [[int(when), who, kind] if title is None else [int(when), who, kind, title]
                   for when, kind, who, title, _, _ in merged]
@@ -532,7 +559,7 @@ class Collector:
         while self.history and self.history[0][0] < now-600:
             self.history.popleft()
         self.history.append([int(now), cpu, memory, *rates])
-        return dict(state=state, gateway=aggregate, titles=labels, rows=[work.get(p, rest) for p in self.roster],
+        return dict(state=state, gateway=aggregate, titles=labels, rows=rows, work=groups,
                     cron=cron, cron_titles=cron_titles, other_cron=other_cron,
                     until=until, at=now, mode='C' if idle else 'A', today=today, waiting=waiting,
                     notice=notice, events=events, history=list(self.history))

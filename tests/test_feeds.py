@@ -311,9 +311,17 @@ class Feeds(unittest.TestCase):
         self.assertEqual(read(), [None, None])
 
     def test_full_activity_feed_fits_bridge(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.parallel()
+        self.assertEqual([n for n, _ in source.sample(4).get('work', [])], [3, 2])
         view = dashboard.demo(self.cfg, 'busy')
         title = status.encode_title('🌳'*48)
         view.update(titles=[title]*5, cron_titles=[title]*5,
+                    work=[[19998, [['turn', 604800, title]]*3]]*5,
                     events=[[self.now, '林'*18, 'cron_completed', title]]*3,
                     history=[[self.now-i, 100, 100, 99999999999, 99999999999] for i in range(301)])
         dashboard.publish(self.path, self.cfg, view)

@@ -153,9 +153,9 @@ def demo(cfg, mode):
     rng = random.Random(27)
     rows: list[list[str | int | None]] = [['idle', None] for _ in cfg['agents']]
     if mode == 'busy':
-        active: list[list[str | int | None]] = [['turn', 252], ['task', 1536], ['gateway', None]]
-        rows[:3] = active[:len(rows)]
-    return dict(at=at, until=at+5, state=mode, mode='A' if mode == 'busy' else 'C',
+        active: list[list[str | int | None]] = [['turn', 252], ['task', 1536]]
+        rows[:2] = active[:len(rows)]
+    view = dict(at=at, until=at+5, state=mode, mode='A' if mode == 'busy' else 'C',
                 rows=rows, titles=[None]*len(rows), gateway=int(mode == 'busy'),
                 cron=[0]*len(rows), cron_titles=[None]*len(rows),
                 today=14, waiting=3, notice=None,
@@ -163,6 +163,12 @@ def demo(cfg, mode):
                         [at-990, 0, 'completed']],
                 history=[[at-i, rng.randrange(14, 53), 57+i//90, rng.randrange(200000, 2300000),
                           rng.randrange(9000, 480000)] for i in range(600, -1, -2)])
+    if mode == 'busy' and len(rows) >= 3:
+        view['cron'][:2] = [1, 1]
+        view['work'] = [[3, [['turn', 252, None], ['turn', 125, None], ['cron', 48, None]]],
+                        [2, [['task', 1536, None], ['cron', 360, None]]],
+                        *[[0, []] for _ in rows[2:]]]
+    return view
 
 
 def page(cfg, mode=None):

@@ -19,6 +19,18 @@ article small{grid-column:2/-1;white-space:nowrap;overflow:hidden;text-overflow:
 article small:empty{display:none}
 article span{color:#dadbef}article time{font-size:28px;color:var(--accent)}
 article span.counted{font-size:32px}
+article.quiet{height:90px}
+article.parallel:has(small:not(:empty)){grid-template-columns:90px 340px minmax(0,1fr);grid-template-rows:50px 42px;column-gap:0}
+.parallel i{grid-row:1/3}
+.parallel b{grid-column:2;grid-row:1;padding-right:12px}
+.parallel>span,.parallel>span.counted{grid-area:2/2;font-size:21px;white-space:nowrap}
+.parallel>time{grid-area:1/2;justify-self:end;font-size:19px;padding-right:12px}
+.parallel:has(>time:not(:empty)) b{padding-right:140px}
+.parallel>time:empty{display:none}
+.parallel small{grid-area:1/3/3/4;font-size:25px;letter-spacing:0}
+.parallel small>span{display:flex;gap:16px;align-items:center;line-height:38px}
+.parallel small span span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.parallel small time{font-size:25px}
 .quiet,.quiet span,.quiet time{color:var(--dim)}.quiet b{font-weight:400}.quiet i{background:#292b3d;color:var(--dim)}
 aside{padding:36px 40px;background:#1c1e30;border-radius:25px;align-self:start;height:756px}
 aside:has(.work){padding:26px 40px;height:768px}

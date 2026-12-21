@@ -101,6 +101,74 @@ class CollectorTest(unittest.TestCase):
                                       b'42 (worker) S '+b'0 '*18+b'123'))
         return path
 
+    def parallel(self):
+        self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'}, show_titles=True,
+                        cron_names={'default': {'private-id': 'Report'},
+                                    'art': {'private-id': 'Morning', 'second': 'Evening'}})
+        self.gateway['served_profiles'].append('art')
+        self.reader = status.Collector(self.root, self.cfg)
+        home = self.root/'profiles'/'art'
+        home.mkdir(parents=True)
+        self.sql(home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        self.sql(self.state, '''
+            INSERT INTO sessions SELECT 'twin',profile_name,source,NULL,NULL,NULL,NULL,title,0,0,NULL,0,0,NULL FROM sessions;
+            INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300),
+                ('twin',1799999990,1800000300),('expired',1799999980,1799999999);
+        ''')
+        self.cron()
+        path = self.cron(home)
+        self.sql(path, '''INSERT INTO executions SELECT 'second',status,pid,process_started_at,
+            claimed_at,'2027-01-15T08:00:02Z',NULL,NULL,0 FROM executions''')
+
+    def test_parallel_runs_keep_their_own_names_and_clocks(self):
+        self.parallel()
+        view = self.sample(4)
+        turn = ['turn', 14, status.encode_title('Redraw the garden')]
+        self.assertEqual(view.get('work'), [
+            [3, [turn, turn, ['cron', 4, status.encode_title('Report')]]],
+            [2, [['cron', 4, status.encode_title('Morning')], ['cron', 2, status.encode_title('Evening')]]]])
+        self.assertNotIn('private-id', json.dumps(view))
+        self.sql(self.state, "UPDATE sessions SET hidden=1 WHERE id='item'")
+        self.assertEqual(self.sample(5)['work'][0][1][:2],
+                         [['turn', 15, None], ['turn', 15, turn[2]]])
+        self.cfg['show_titles'] = False
+        self.assertTrue(all(not title for _, group in self.sample(6)['work'] for _, _, title in group))
+        self.cfg['show_titles'] = True
+        self.work.side_effect = OSError
+        view = self.sample(7)
+        self.assertEqual(view['state'], 'unknown')
+        self.assertEqual(view['work'], [[2, [['turn', 17, None]]*2], [0, []]])
+
+    def test_cron_provenance_survives_partial_chat_and_duplicate_leases(self):
+        self.parallel()
+        self.sql(self.state, '''
+            DELETE FROM session_turn_leases WHERE conversation_id='item';
+            UPDATE sessions SET source='cron',chat_type='private',chat_id=NULL,thread_id=NULL,
+                session_key=NULL,title='Private prompt' WHERE id='twin';
+        ''')
+        job = ['cron', 8, status.encode_title('Report')]
+        for case, change in [('partial', ''), ('intact', 'UPDATE sessions SET chat_type=NULL'),
+                             ('duplicate', "INSERT INTO session_turn_leases SELECT * FROM session_turn_leases WHERE conversation_id='twin'")]:
+            with self.subTest(case=case):
+                self.sql(self.state, change)
+                view = self.sample(8)
+                self.assertEqual(view['work'], [[1, [job]], [2, [['cron', 8, status.encode_title('Morning')],
+                                                                ['cron', 6, status.encode_title('Evening')]]]])
+                self.assertEqual(view['rows'][0], ['cron', 8])
+                self.assertEqual(view['state'], 'busy')
+                self.assertIsNone(view['titles'][0])
+                self.assertNotIn(status.encode_title('Private prompt'), json.dumps(view))
+        self.sql(self.state, "INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300)")
+        with self.subTest(case='ordinary sibling'):
+            self.assertEqual(self.sample(8)['work'][0],
+                             [2, [['turn', 18, status.encode_title('Redraw the garden')], job]])
+        self.sql(self.state, "UPDATE sessions SET chat_type='private' WHERE id='twin'")
+        (self.root/'cron'/'executions.db').unlink()
+        view = self.sample(8)
+        self.assertEqual(view['cron'][0], 0)
+        self.assertEqual(view['work'][0], [2, [['turn', 18, status.encode_title('Redraw the garden')],
+                                              ['turn', 18, None]]])
+
     def test_cron_only_resets_idle(self):
         for i in range(0, 62, 2):
             view = self.sample(i)
@@ -110,6 +178,7 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(view['state'], 'busy')
         self.assertEqual(view['mode'], 'A')
         self.assertEqual(view['rows'], [['cron', 62]])
+        self.assertEqual(view.get('work'), [[1, [['cron', 62, None]]]])
         self.assertEqual(view['cron'], [1])
         self.assertNotIn('private-id', json.dumps(view))
         self.sql(path, "UPDATE executions SET status='completed'")
@@ -130,7 +199,8 @@ class CollectorTest(unittest.TestCase):
         """)
         view = self.sample(2)
         self.assertEqual(view['titles'], [None])
-        self.assertEqual(view['rows'], [['turn', 12]])
+        self.assertEqual(view['rows'], [['cron', 2]])
+        self.assertEqual(view.get('work'), [[1, [['cron', 2, view['cron_titles'][0]]]]])
         self.assertEqual(base64.b64decode(view['cron_titles'][0]), b'Garden <b>report</b>')
         self.sql(path, 'INSERT INTO executions SELECT * FROM executions')
         self.sql(self.state, "UPDATE sessions SET source='cli',title='Garden plan'")
@@ -146,6 +216,7 @@ class CollectorTest(unittest.TestCase):
         ''')
         view = self.sample(6)
         self.assertEqual(view['rows'], [['task', 16]])
+        self.assertEqual(view['work'][0], [4, [['task', 16, None], ['turn', 16, None], ['cron', 6, None]]])
         self.assertEqual(view['cron'], [2])
         self.assertEqual(view['cron_titles'], [None])
 
@@ -156,6 +227,7 @@ class CollectorTest(unittest.TestCase):
         self.work.side_effect = [(1, [scoped]), (1, [unit]), (2, [scoped]), (2, [unit])]
         view = self.sample(0)
         self.assertEqual(view['rows'], [['cron', 0]])
+        self.assertEqual(view.get('work'), [[1, [['cron', 0, None]]]])
         self.assertEqual(view['cron'], [1])
         self.assertEqual(view['gateway'], 1)
         self.assertNotIn('private-id', json.dumps(view))
@@ -275,6 +347,24 @@ class CollectorTest(unittest.TestCase):
         self.sql(self.state, 'UPDATE sessions SET hidden=1')
         self.assertEqual(self.sample(10)['titles'], [None])
         self.assertEqual(self.sample(250)['state'], 'unknown')
+
+    def test_duplicate_lease_and_gateway_do_not_multiply_turns(self):
+        self.cfg['show_titles'] = True
+        self.sql(self.state, '''
+            INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300);
+            INSERT INTO session_turn_leases SELECT * FROM session_turn_leases;
+        ''')
+        self.work.return_value = (2, [])
+        self.assertEqual(self.sample(0).get('work'), [[1, [['turn', 10, None]]]])
+        self.work.return_value = (0, [])
+        self.sql(self.state, 'INSERT INTO sessions SELECT * FROM sessions')
+        self.assertEqual(self.sample(1)['work'], [[1, [['turn', 11, None]]]])
+
+    def test_implicit_cron_name_is_never_used(self):
+        self.cfg['show_titles'] = True
+        self.sql(self.state, '''UPDATE sessions SET source=char(9)||'Cron';
+            INSERT INTO session_turn_leases VALUES('item',1799999990,1800000300)''')
+        self.assertEqual(self.sample(0)['work'], [[1, [['turn', 10, None]]]])
 
     def test_activity(self):
         self.sql(self.board, '''

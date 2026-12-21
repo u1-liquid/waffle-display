@@ -191,6 +191,18 @@ const eventActions = {
 };
 const eventKinds = Object.keys(eventActions);
 
+function validGroup(group,row,jobs){
+  if(!Array.isArray(group)||group.length!==2) return false;
+  const [n,items]=group;
+  if(!integer(n,999999)||!Array.isArray(items)||items.length!==Math.min(3,n)) return false;
+  if(!n) return !row||row[0]==='idle';
+  if(!row||!items.every(item=>Array.isArray(item)&&item.length===3&&
+    (item[0]==='gateway'?item[1]===null:['turn','task','cron'].includes(item[0])&&integer(item[1],604800))&&
+    (item[2]===null||['turn','cron'].includes(item[0])&&typeof item[2]==='string'&&item[2].length<=256))) return false;
+  const shown=items.filter(item=>item[0]==='cron').length;
+  return items[0][0]===row[0]&&items[0][1]===row[1]&&shown<=jobs&&jobs-shown<=n-items.length;
+}
+
 function valid(s){
   return s && ['idle','busy','unknown'].includes(s.state) && ['A','C'].includes(s.mode)
     && Number.isFinite(s.at)&&s.at>0&&Number.isFinite(s.until)&&s.until<=s.at+5&&count(s.gateway)
@@ -201,6 +213,8 @@ function valid(s){
       &&(!n||s.mode==='A'&&s.state!=='idle'&&s.rows[i]&&s.rows[i][0]!=='idle'))
     && s.rows.every((r,i)=>r===null||Array.isArray(r)&&r.length===2&&(['idle','gateway'].includes(r[0])&&r[1]===null
       ||(['turn','task'].includes(r[0])||r[0]==='cron'&&s.cron[i]>0)&&integer(r[1],604800)))
+    && (s.work===undefined||Array.isArray(s.work)&&s.work.length===names.length
+      &&s.work.every((group,i)=>validGroup(group,s.rows[i],s.cron[i])))
     && Array.isArray(s.events)&&s.events.length<=3&&s.events.every(e=>Array.isArray(e)&&(e.length===3||e.length===4)
       &&integer(e[0],s.at)&&validOwner(e[1])&&eventKinds.includes(e[2])
       &&(e.length===3||e[3]===null||typeof e[3]==='string'&&e[3].length<=256))
@@ -295,6 +309,13 @@ function showWeather(now, idle) {
   text('updated', cfg.demo ? (update ? `${update}　 /　 デモ` : 'デモ') : update);
 }
 
+function duration(seconds,delta){
+  if(seconds===null) return '—';
+  const t=seconds+delta;
+  return t>=604800?'7日以上':(t>=3600?Math.floor(t/3600)+':':'')+
+    String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+}
+
 function render(now = Date.now() / 1000) {
   const s = valid(snapshot) && snapshot.at <= now && now < snapshot.until ? snapshot : null;
   const idle = s?.mode === 'C' && s.state === 'idle' && s.gateway === 0
@@ -310,11 +331,29 @@ function render(now = Date.now() / 1000) {
 
   text('active', s?.rows.filter(r => r && r[0] !== 'idle').length || (s?.rows.every(Boolean) ? '0' : '—'));
   const other = s?.other_cron ? ` · 表示外のCRON ×${s.other_cron}` : '';
-  text('total', ` / ${names.length} 人${other}`);
+  const running=s?.state==='busy'&&s.work?.reduce((sum,[n])=>sum+n,0);
+  text('total', ` / ${names.length} 人${running?` · ${running} 件実行中`:''}${other}`);
   const labels=activityLabels(s);
+  const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
+  const delta=s?Math.floor(now-s.at):0;
   rows.forEach((el,i)=>{
     const r = s?.rows[i], busy = r && r[0] !== 'idle';
     el.classList.toggle('quiet', !busy);
+    const [n,items]=s?.work?.[i]??[0,[]];
+    el.classList.toggle('parallel',n>1);
+    if(n>1){
+      el.children[2].textContent=`${labels[i]} ×${n}`;
+      el.children[3].textContent=n>items.length?`ほか${n-items.length}件`:'';
+      el.children[4].replaceChildren(...items.map(([kind,seconds,encoded])=>{
+        const line=document.createElement('span'), name=document.createElement('span'), clock=document.createElement('time');
+        const title=show&&sessionTitle(encoded);
+        name.textContent=icons[kind]+' '+(title||{turn:'応答',task:'タスク',gateway:'作業',cron:'CRON'}[kind]);
+        clock.textContent=duration(seconds,delta);
+        line.append(name,clock);
+        return line;
+      }));
+      return;
+    }
     const jobs=s?.cron[i];
     let label=labels[i];
     if(jobs){
@@ -323,11 +362,7 @@ function render(now = Date.now() / 1000) {
     }
     el.children[2].classList.toggle('counted', jobs > 1);
     el.children[2].textContent=label;
-    const t=busy&&r[1]!==null?r[1]+Math.floor(now-s.at):null;
-    el.children[3].textContent = t === null ? '—' : t >= 604800 ? '7日以上' :
-      (t >= 3600 ? Math.floor(t / 3600) + ':' : '') +
-      String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
-    const show=cfg.show_titles===true&&s?.mode==='A'&&s.state==='busy'&&integer(s.gateway,9999);
+    el.children[3].textContent=duration(r?.[1]??null,delta);
     const turn=show&&r?.[0]==='turn'&&Array.isArray(s.titles)&&s.titles.length===names.length?sessionTitle(s.titles[i]):'';
     const job=show&&jobs&&Array.isArray(s.cron_titles)&&s.cron_titles.length===names.length?sessionTitle(s.cron_titles[i]):'';
     el.children[4].textContent=[turn,job].filter(Boolean).join(' · ');

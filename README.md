@@ -48,13 +48,13 @@ Choose an IANA zone supported by **both** Python `zoneinfo` and the display brow
 
 ### Scheduled work
 
-`CRON` marks a running job on its profile's row, alongside any other activity. `×2` means two jobs are running. Cron alone brings back Mission Control. Ambient needs 60 continuous seconds of confirmed idle after work ends.
+Mission Control counts active people and their work separately. `2 / 5 人 · 5 件実行中` means two of five people are running five items between them. `×N` groups concurrent work under one avatar. Each row shows up to three items with individual elapsed times and a count of any remaining items. `⏰` marks scheduled work. Cron alone brings back Mission Control. Ambient needs 60 continuous seconds of confirmed idle after work ends.
 
 While jobs run under `other_profiles`, the heading shows their combined count (e.g. `表示外のCRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row can read `待機中`; only the landscape confirms inactivity. An expired sample clears job markers and titles and shows `確認不可` (unavailable) in the footer.
 
 The collector reads `cron/executions.db` under each profile home, including `other_profiles`. A home without cron history needs no ledger. Only started, unfinished `running` attempts with a matching live Linux process and less than two hours since the last progress update (or claim if no update) count. Claims and finished jobs do not count. An unreadable ledger, uncertain process identity, stalled run or unresolved handoff prevents confirmed idle. Gateway counts can overlap the roster; do not add them together.
 
-To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garden report"}}` to your private JSON configuration. Use the exact profile from `agents` or `other_profiles` and the job ID. With `show_titles` enabled, each roster row shows the name of its oldest running job. Names for `other_profiles` appear only in recent activity, never in the combined count. The browser receives neither the mapping nor job IDs. Waffle never uses `jobs.json`, prompts, output or cron session titles as names.
+To show a trusted name, add `"cron_names": {"default": {"example-job-id": "Garden report"}}` to your private JSON configuration. Use the exact profile from `agents` or `other_profiles` and the job ID. With `show_titles` enabled, each visible job shows its configured name. Names for `other_profiles` appear only in recent activity, never in the combined count. The browser receives neither the mapping nor job IDs. Waffle never uses `jobs.json`, prompts, output or cron session titles as names.
 
 ### Recent activity
 
