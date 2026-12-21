@@ -223,7 +223,7 @@ class Browser(unittest.TestCase):
         for state, first, suffix in [('turn', '💭 お返事を考え中', ' + CRON ×9999'),
                                      ('task', '🔥 タスクと格闘中', ' + CRON ×9999'),
                                      ('gateway', '⚙️ 裏でごそごそ作業中', ' + CRON ×9999'),
-                                     ('cron', '⏰ 定期便のお仕事中', ' CRON ×9999'),
+                                     ('cron', '⏰ 定期便のお仕事中', ' ×9999'),
                                      ('idle', '☕ のんびり待機中', ''), ('notice', '✅ 一丁あがり！', '')]:
             with self.subTest(state=state):
                 labels = dom.partition(f'data-{state}="')[2].partition('"')[0].split('|')
@@ -376,7 +376,7 @@ class Browser(unittest.TestCase):
           document.body.dataset.after=[row(0),$('signal').textContent,document.body.dataset.mode].join('|');
         ''', setup='Math.random=()=>0;')
         body = dom.partition('<section')[0]
-        self.assertIn('data-live="⏰ 定期便のお仕事中 CRON:Garden|☕ 待機中:|A"', body)
+        self.assertIn('data-live="⏰ 定期便のお仕事中:Garden|☕ 待機中:|A"', body)
         self.assertIn('data-unknown="☕ 待機中:|確認不可|A"', body)
         self.assertIn('data-after="☕ 情報待ち:|確認不可|A"', body)
 
@@ -807,6 +807,66 @@ class Browser(unittest.TestCase):
         self.assertIn('moon.png', dom)
         self.assertIn('<i>朝</i>', dom)
 
+    def test_roster_columns_with_parallel_work(self):
+        self.check_roster_columns('Garden', 0, 'roster-columns')
+
+    def test_single_title_beside_parallel_work(self):
+        self.check_roster_columns('Review CRON task: confirm morning delivery today', 0.8, 'long')
+
+    def check_roster_columns(self, title, draw, capture):
+        names = ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光', '月丘明里', '朝野小鳥']
+        self.cfg.update(agents={f'person{i}': name for i, name in enumerate(names)}, avatars={}, show_titles=True)
+        check = '''
+          snapshot.mode='A';snapshot.state='busy';snapshot.gateway=0;
+          snapshot.work=[
+            [1,[['cron',92,btoa(title)]]],
+            [2,[['turn',63,null],['turn',32,null]]],
+            [3,[['task',604799,btoa('Plan')],['cron',51,btoa('cron')],['turn',30,null]]],
+            [17,[['turn',3700,btoa('Letter')],['task',20,null],['cron',9,null]]],
+            [1,[['task',15,null]]],[0,[]],[0,[]]];
+          snapshot.rows=snapshot.work.map(([n,list])=>n?list[0].slice(0,2):['idle',null]);
+          snapshot.cron=[1,0,1,1,0,0,0];snapshot.cron_titles[0]=btoa(title);
+          render(snapshot.at);
+          const range=document.createRange(), textRect=el=>{
+            range.selectNodeContents(el);return range.getBoundingClientRect();
+          };
+          const data=document.body.dataset;
+          const lines=[...document.querySelectorAll('article:not(.parallel),article small>span')];
+          data.avatars=rows.map(r=>r.firstChild.getBoundingClientRect().left);
+          data.names=rows.map(r=>textRect(r.querySelector('b')).left);
+          data.work=lines.map(l=>textRect(l.querySelector('span')).left).concat(textRect(rows[0].lastChild).left);
+          const screenRect=document.querySelector('section').getBoundingClientRect();
+          data.size=[screenRect.width,screenRect.height].join('x');
+          data.timers=lines.map(l=>textRect(l.querySelector('time')).right);
+          const row=rows[0], subtitle=row.lastChild, bounds=textRect(subtitle);
+          data.titlebox=[subtitle.scrollWidth,subtitle.clientWidth,subtitle.scrollHeight,subtitle.clientHeight,
+                         bounds.left,bounds.right,bounds.top,bounds.bottom];
+          data.fit=bounds.width>0 && bounds.right<=row.getBoundingClientRect().right+0.5 &&
+            bounds.top>=Math.max(textRect(row.children[2]).bottom,textRect(row.children[3]).bottom) &&
+            bounds.bottom<=row.getBoundingClientRect().bottom && lines.every(l=>{
+            const label=textRect(l.querySelector('span')), timer=textRect(l.querySelector('time'));
+            return label.width>0 && timer.width>0 && label.right<timer.left && timer.right<=l.getBoundingClientRect().right+0.5;
+          }) && [...document.querySelectorAll('article,article b,article span,article small,article time')]
+            .every(e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight);
+        '''
+        options = dict(setup=f'Math.random=()=>{draw};const title={json.dumps(title)};', reduced=True)
+        dom = self.render('idle', check, window='1920,1280', **options)
+        if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+            print(capture, dom.partition('data-titlebox="')[2].partition('"')[0])
+            self.render('idle', check, capture=Path(destination)/f'{capture}.png', **options)
+            self.render('idle', check, window='1280,720', capture=Path(destination)/f'{capture}-narrow.png', **options)
+        self.assertIn('data-size="1920x1080"', dom.partition('<section')[0])
+        for key, count in [('avatars', 7), ('names', 7), ('work', 13), ('timers', 12)]:
+            with self.subTest(column=key):
+                edges = list(map(float, dom.partition(f'data-{key}="')[2].partition('"')[0].split(',')))
+                if destination:
+                    print(key, edges)
+                self.assertEqual(len(edges), count)
+                self.assertLessEqual(max(edges)-min(edges), 0.5, edges)
+        self.assertIn('data-fit="true"', dom.partition('<section')[0])
+        for text in [*names, title, '🔥 Plan', '⏰ cron', '💭 Letter', 'ほか14件', '167:59:59', '1:01:40']:
+            self.assertIn('>'+text+'<', dom)
+
     def test_cron_phrases_survive_parallel_count_changes(self):
         self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'})
         dom = self.render('idle', '''
@@ -817,7 +877,7 @@ class Browser(unittest.TestCase):
             snapshot.cron=[n,1];
             snapshot.work=[[n,[['cron',2,null],['cron',1,null]].slice(0,n)],[1,[['cron',3,null]]]];
             render(at);render(at+1);
-            data[key]=rows.map(r=>r.querySelector('span').textContent.split(/ CRON| ×/)[0]).join('|')+'|'+draws;
+            data[key]=rows.map(r=>r.querySelector('span').textContent.split(' ×')[0]).join('|')+'|'+draws;
           }
           record('start',1);record('many',2);record('single',1);record('exit',0);record('again',1);
         ''', setup='let draws=0; Math.random=()=>{draws++;return 0.5};').partition('<section')[0]
@@ -904,7 +964,8 @@ class Browser(unittest.TestCase):
         view['cron_titles'][0] = status.encode_title('Garden <b>report</b>')
         dom = self.render(None, view=view, setup='Math.random=()=>0;')
         self.assertNotIn('Garden', dom)
-        self.assertIn('>⏰ 定期便のお仕事中 CRON<', dom)
+        self.assertIn('>⏰ 定期便のお仕事中<', dom)
+        self.assertIn('aria-label="CRON"', dom)
         self.assertIn('>🔥 タスクと格闘中 + CRON ×2<', dom)
         self.assertIn('>⚙️ 裏でごそごそ作業中 + CRON<', dom)
         self.cfg['show_titles'] = True
@@ -925,7 +986,7 @@ class Browser(unittest.TestCase):
           snapshot.cron[0]=1;render(at);render(at+5);
           document.body.dataset.expired=rows[0].lastChild.textContent;
         ''', setup='Math.random=()=>0;')
-        self.assertIn('data-started="A:⏰ 定期便のお仕事中 CRON:Garden"', dom)
+        self.assertIn('data-started="A:⏰ 定期便のお仕事中:Garden"', dom)
         self.assertIn('data-invalid=""', dom)
         self.assertIn('data-expired=""', dom)
         self.assertIn('>確認不可<', dom)

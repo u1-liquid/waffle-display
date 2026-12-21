@@ -399,6 +399,7 @@ function render(now = Date.now() / 1000) {
     el.classList.toggle('quiet', !busy);
     const [n,items]=s?.work?.[i]??[0,[]];
     el.classList.toggle('parallel',n>1);
+    el.ariaLabel=n<=1&&r?.[0]==='cron'?'CRON':null;
     if(n>1){
       el.children[2].textContent=`${headers[i].text} ×${n}`;
       el.children[3].textContent=n>items.length?`ほか${n-items.length}件`:'';
@@ -414,7 +415,7 @@ function render(now = Date.now() / 1000) {
     const jobs=s?.cron[i];
     let label=headers[i].text;
     if(jobs){
-      label += r[0] === 'cron' ? ' CRON' : ' + CRON';
+      if(r[0]!=='cron') label+=' + CRON';
       if(jobs>1) label+=` ×${jobs}`;
     }
     el.children[2].classList.toggle('counted', jobs > 1);
