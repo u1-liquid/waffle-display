@@ -291,9 +291,13 @@ def cron_ledger(path, now, wedged):
     return runs, history, valid
 
 
+def claim_token(value):
+    return (isinstance(value, str) and bool(value) and value.strip() == value
+            and not any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp') for c in value))
+
+
 def manual_claim(profile, task_lock, run_lock, task_pid, run_pid, expiry, run_expiry, goal_mode, workflow, scheduled):
-    if (not isinstance(profile, str) or not profile or profile.strip() != profile
-            or any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp') for c in profile)):
+    if not claim_token(profile):
         return False
     expected = 'manual:' + profile
     return (isinstance(task_lock, str) and isinstance(run_lock, str)
@@ -315,27 +319,56 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
         has_title = show_titles and 'title' in task_cols
         title_col = ("CASE WHEN typeof(t.title)='text' AND length(cast(t.title as blob)) BETWEEN 1 AND 1024 "
                      "THEN cast(t.title as blob) END") if has_title else 'NULL'
-        has_manual = ({'claim_lock', 'claim_expires', 'worker_pid', 'goal_mode', 'workflow_template_id',
-                       'scheduled_until'} <= task_cols
-                      and {'claim_lock', 'claim_expires', 'worker_pid'} <= run_cols)
-        manual_cols = ('t.claim_lock,r.claim_lock,t.worker_pid,r.worker_pid,r.claim_expires,'
-                       't.goal_mode,t.workflow_template_id,t.scheduled_until'
-                       if has_manual else 'NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL')
+        has_created = 'created_at' in task_cols
+        has_locks = 'claim_lock' in task_cols and 'claim_lock' in run_cols
+        partial_locks = ('claim_lock' in task_cols) != ('claim_lock' in run_cols)
+        has_run_expiry = 'claim_expires' in run_cols
+        has_pids = 'worker_pid' in task_cols and 'worker_pid' in run_cols
+        partial_pids = ('worker_pid' in task_cols) != ('worker_pid' in run_cols)
+        has_manual = (has_locks and has_run_expiry and has_pids
+                      and {'goal_mode', 'workflow_template_id', 'scheduled_until'} <= task_cols)
+        claim_cols = ','.join((
+            't.created_at' if has_created else 'NULL',
+            't.claim_lock' if 'claim_lock' in task_cols else 'NULL',
+            'r.claim_lock' if 'claim_lock' in run_cols else 'NULL',
+            't.worker_pid' if 'worker_pid' in task_cols else 'NULL',
+            'r.worker_pid' if 'worker_pid' in run_cols else 'NULL',
+            'r.claim_expires' if has_run_expiry else 'NULL',
+            't.goal_mode' if 'goal_mode' in task_cols else 'NULL',
+            't.workflow_template_id' if 'workflow_template_id' in task_cols else 'NULL',
+            't.scheduled_until' if 'scheduled_until' in task_cols else 'NULL',
+        ))
         for (owner, expiry, beat, profile, start, running, raw_title, task, run,
-             task_lock, run_lock, task_pid, run_pid, run_expiry, goal_mode, workflow, scheduled) in db.execute(f'''
+             created, task_lock, run_lock, task_pid, run_pid, run_expiry, goal_mode, workflow, scheduled) in db.execute(f'''
                 SELECT t.assignee,t.claim_expires,t.last_heartbeat_at,r.profile,r.started_at,
                        r.status='running' AND r.ended_at IS NULL AND count(*) OVER (PARTITION BY t.id)=1,
-                       {title_col},t.id,r.id,{manual_cols}
+                       {title_col},t.id,r.id,{claim_cols}
                 FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id COLLATE BINARY AND t.id=r.task_id COLLATE BINARY
                 WHERE t.status='running' ORDER BY r.started_at,t.id,r.id'''):
-            if (not running or owner != profile or not profile or not now < timestamp(expiry) <= now+901
-                    or not timestamp(start) <= now or not start <= timestamp(start if beat is None else beat) <= now):
+            if not running or owner != profile or not claim_token(profile):
                 valid = False
                 continue
-            if (now-(start if beat is None else beat) > 180
-                    and not (has_manual
-                             and manual_claim(profile, task_lock, run_lock, task_pid, run_pid,
-                                              expiry, run_expiry, goal_mode, workflow, scheduled))):
+            expiry = timestamp(expiry)
+            start = timestamp(start)
+            last = start if beat is None else timestamp(beat)
+            if (not (start < expiry <= now+901 and start <= last <= now and last <= expiry)
+                    or (has_created and not timestamp(created) <= start)):
+                valid = False
+                continue
+            is_manual = (has_manual
+                         and manual_claim(profile, task_lock, run_lock, task_pid, run_pid,
+                                          expiry, run_expiry, goal_mode, workflow, scheduled))
+            if (partial_locks or partial_pids
+                    or (has_run_expiry and not (type(run_expiry) is type(expiry) and run_expiry == expiry))
+                    or (has_locks and (not claim_token(task_lock) or task_lock != run_lock
+                                       or (task_lock.lower().startswith('manual:') and not is_manual)))
+                    or (has_pids and not is_manual and not (
+                        task_pid == run_pid and (task_pid is None or (type(task_pid) is int and task_pid > 0))))):
+                valid = False
+                continue
+            if expiry <= now:
+                continue
+            if now-last > 180 and not is_manual:
                 valid = False
                 continue
             title = encode_title(raw_title.decode('utf-8', 'surrogateescape')) if raw_title and profile in roster else None

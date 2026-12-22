@@ -1320,10 +1320,14 @@ class Browser(unittest.TestCase):
         self.assertNotRegex(dom, 'private-manual-task|manual:default')
 
         expired = source.sample(900)
-        self.assertEqual(expired['state'], 'unknown')
+        self.assertEqual(expired['state'], 'idle')
+        self.assertEqual(expired['mode'], 'A')
+        self.assertEqual(expired['today'], 0)
         dom = self.render(None, view=expired, setup='Math.random=()=>0;')
         self.assertIn('data-mode="A"', dom)
-        self.assertIn('id="signal">確認不可<', dom)
+        self.assertIn('id="signal">待機確認中<', dom)
+        self.assertIn('本日完了　0 件', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
         self.assertNotIn('id="signal">待機中<', dom)
 
         source.sql(source.board, f'''
@@ -1335,7 +1339,128 @@ class Browser(unittest.TestCase):
         self.assertEqual(recovered['state'], 'idle')
         dom = self.render(None, view=recovered, setup='Math.random=()=>0;')
         self.assertIn('id="signal">待機確認中<', dom)
+        self.assertIn('本日完了　1 件', dom)
         self.assertNotIn('id="signal">確認不可<', dom)
+
+    def test_expired_claim_preserves_healthy_display_and_ambient_from_sqlite(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.cfg.update(agents={'default': '花山春乃', 'art': '森野秋人'}, boards=['personal'], show_titles=True)
+        self.cfg = source.cfg
+        source.gateway['served_profiles'] = ['default', 'art']
+        art_home = source.root/'profiles'/'art'
+        art_home.mkdir(parents=True)
+        source.sql(art_home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        source.reader = status.Collector(source.root, source.cfg)
+
+        # Healthy manual work alongside coherent manual claims expired >3h (same-board and cross-board).
+        source.manual_board(task_id='private-expired-same', assignee='art', profile='art',
+                            started_at=source.start - 11705, task_expires=source.start - 10805,
+                            task_lock='manual:art', run_lock='manual:art', title='期限切れ手動作業')
+        source.sql(source.board, f'''
+            INSERT INTO tasks VALUES('private-healthy','default','running',2,{source.start+900},NULL,NULL,
+                {source.start-3600},'設計レビュー','manual:default',NULL,0,NULL,NULL);
+            INSERT INTO task_runs VALUES(2,'private-healthy','default','running',{source.start},NULL,
+                'manual:default',{source.start+900},NULL);
+            INSERT INTO tasks(id,status) VALUES('private-ready-root','ready');
+            INSERT INTO tasks(id,status,completed_at) VALUES('private-done-root','done',{source.start+10});
+        ''')
+        personal = source.root/'kanban'/'boards'/'personal'/'kanban.db'
+        source.manual_board(path=personal, task_id='private-expired-cross', assignee='art', profile='art',
+                            started_at=source.start - 12900, task_expires=source.start - 12000,
+                            task_lock='manual:art', run_lock='manual:art', title='別ボード期限切れ')
+        source.sql(personal, f'''
+            INSERT INTO tasks(id,status) VALUES('private-ready-personal','ready');
+            INSERT INTO tasks(id,status,completed_at) VALUES('private-done-personal','done',{source.start+20});
+        ''')
+
+        def capture_stage(name, view):
+            if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                dest = Path(destination)
+                dest.mkdir(parents=True, exist_ok=True)
+                self.render(None, view=view, setup='Math.random=()=>0;', window='1920,1080',
+                            reduced=True, capture=dest/f'oss18-{name}.png')
+
+        healthy_view = source.sample(454)
+        capture_stage('healthy-with-expired', healthy_view)
+        dom = self.render(None, view=healthy_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual(
+            (healthy_view['state'], 'id="signal">作業中<' in dom, '>設計レビュー<' in dom, '1 件実行中' in dom),
+            ('busy', True, True, True),
+        )
+        self.assertEqual(healthy_view['mode'], 'A')
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">作業中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+        self.assertIn('id="active">1<', dom)
+        self.assertIn('1 件実行中', dom)
+        self.assertIn('>設計レビュー<', dom)
+        self.assertIn('>07:34<', dom)
+        self.assertIn('本日完了　2 件　　 待ち　2 件', dom)
+        self.assertNotRegex(json.dumps(healthy_view), 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
+        self.assertNotRegex(dom, 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
+
+        # Healthy manual task transitions through exact expiry (offset=900) into idle grace, then Ambient.
+        grace_view = source.sample(900)
+        capture_stage('only-expired-grace', grace_view)
+        dom = self.render(None, view=grace_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((grace_view['state'], grace_view['mode']), ('idle', 'A'))
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">待機確認中<', dom)
+        self.assertIn('id="active">0<', dom)
+        self.assertIn('本日完了　2 件　　 待ち　2 件', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+        self.assertNotIn('id="signal">待機中<', dom)
+
+        for offset in range(902, 960, 2):
+            step = source.sample(offset)
+            self.assertEqual((step['state'], step['mode']), ('idle', 'A'))
+        ambient_view = source.sample(960)
+        capture_stage('only-expired-ambient', ambient_view)
+        dom = self.render(None, view=ambient_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((ambient_view['state'], ambient_view['mode']), ('idle', 'C'))
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('id="signal">待機中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+
+        # Renewing the healthy manual claim recovers immediately to busy.
+        source.sql(source.board, f'''
+            UPDATE tasks SET claim_expires={source.start+1860} WHERE id='private-healthy';
+            UPDATE task_runs SET claim_expires={source.start+1860} WHERE id=2;
+        ''')
+        renewed_view = source.sample(962)
+        capture_stage('renewed-recovery', renewed_view)
+        dom = self.render(None, view=renewed_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((renewed_view['state'], renewed_view['mode']), ('busy', 'A'))
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">作業中<', dom)
+        self.assertIn('id="active">1<', dom)
+        self.assertIn('>設計レビュー<', dom)
+        self.assertIn('>16:02<', dom)
+        self.assertNotRegex(dom, 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
+
+        # Created-after-start on an otherwise coherent expired claim surfaces unknown in Chrome.
+        source.sql(personal, f"UPDATE tasks SET created_at={source.start - 3600} WHERE id='private-expired-cross'")
+        bad_created_view = source.sample(964)
+        capture_stage('bad-created-unknown', bad_created_view)
+        dom = self.render(None, view=bad_created_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((bad_created_view['state'], bad_created_view['mode']), ('unknown', 'A'))
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">確認不可<', dom)
+        self.assertNotRegex(dom, 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
+        source.sql(personal, f"UPDATE tasks SET created_at={source.start - 16500} WHERE id='private-expired-cross'")
+
+        # Mismatched lock on an expired claim still surfaces unknown in Chrome.
+        source.sql(personal, "UPDATE task_runs SET claim_lock='manual:other' WHERE id=1")
+        incoherent_view = source.sample(966)
+        capture_stage('incoherent-unknown', incoherent_view)
+        dom = self.render(None, view=incoherent_view, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((incoherent_view['state'], incoherent_view['mode']), ('unknown', 'A'))
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">確認不可<', dom)
 
 
 if __name__ == '__main__':
