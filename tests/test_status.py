@@ -545,3 +545,235 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(view['waiting'], 2)
         self.assertEqual(view['events'], [[self.start, 0, 'cron_completed'],
                          [self.start, 0, 'cron_failed'], [self.start, 0, 'claimed']])
+
+    _UNSET = object()
+
+    def manual_board(self, *, task_id='private-manual-task', assignee='default', profile='default',
+                     started_at=_UNSET, created_at=_UNSET, task_expires=_UNSET, run_expires=_UNSET,
+                     beat=None, task_lock='manual:default', run_lock='manual:default',
+                     task_pid=None, run_pid=None, goal_mode=0, workflow=None, scheduled=None,
+                     title='手動確認', drop_task_cols=(), drop_run_cols=()):
+        started_at = self.start if started_at is self._UNSET else started_at
+        created_at = self.start - 3600 if created_at is self._UNSET else created_at
+        task_expires = self.start + 900 if task_expires is self._UNSET else task_expires
+        run_expires = task_expires if run_expires is self._UNSET else run_expires
+        task_defs = [
+            ('id', 'TEXT', task_id),
+            ('assignee', 'TEXT', assignee),
+            ('status', 'TEXT', 'running'),
+            ('current_run_id', 'INTEGER', 1),
+            ('claim_expires', 'INTEGER', task_expires),
+            ('last_heartbeat_at', 'INTEGER', beat),
+            ('completed_at', 'INTEGER', None),
+            ('created_at', 'INTEGER', created_at),
+            ('title', 'TEXT', title),
+            ('claim_lock', 'TEXT', task_lock),
+            ('worker_pid', 'INTEGER', task_pid),
+            ('goal_mode', 'INTEGER', goal_mode),
+            ('workflow_template_id', 'TEXT', workflow),
+            ('scheduled_until', 'INTEGER', scheduled),
+        ]
+        run_defs = [
+            ('id', 'INTEGER', 1),
+            ('task_id', 'TEXT', task_id),
+            ('profile', 'TEXT', profile),
+            ('status', 'TEXT', 'running'),
+            ('started_at', 'INTEGER', started_at),
+            ('ended_at', 'INTEGER', None),
+            ('claim_lock', 'TEXT', run_lock),
+            ('claim_expires', 'INTEGER', run_expires),
+            ('worker_pid', 'INTEGER', run_pid),
+        ]
+        task_defs = [d for d in task_defs if d[0] not in drop_task_cols]
+        run_defs = [d for d in run_defs if d[0] not in drop_run_cols]
+        if self.board.exists():
+            self.board.unlink()
+        db = sqlite3.connect(self.board)
+        try:
+            db.execute(f"CREATE TABLE tasks({','.join(f'{n} {t}' for n, t, _ in task_defs)})")
+            db.execute(f"CREATE TABLE task_runs({','.join(f'{n} {t}' for n, t, _ in run_defs)})")
+            db.execute('CREATE TABLE task_events(task_id TEXT, run_id INTEGER, kind TEXT, created_at INTEGER)')
+            db.execute(f"INSERT INTO tasks VALUES({','.join('?' for _ in task_defs)})", [v for _, _, v in task_defs])
+            db.execute(f"INSERT INTO task_runs VALUES({','.join('?' for _ in run_defs)})", [v for _, _, v in run_defs])
+            db.commit()
+        finally:
+            db.close()
+
+    def test_manual_claim_age_454_ttl_446_without_heartbeat(self):
+        self.manual_board()
+        view = self.sample(454)
+        self.assertEqual(view['state'], 'busy')
+        self.assertEqual(view['mode'], 'A')
+        self.assertEqual(view['rows'], [['task', 454]])
+        self.assertEqual(view['work'], [[1, [['task', 454, None]]]])
+        self.assertNotRegex(json.dumps(view), 'private-manual-task|manual:default|手動確認')
+        self.cfg['show_titles'] = True
+        titled = self.sample(455)
+        self.assertEqual(titled['state'], 'busy')
+        self.assertEqual(titled['rows'], [['task', 455]])
+        self.assertEqual(titled['work'], [[1, [['task', 455, status.encode_title('手動確認')]]]])
+        self.assertNotRegex(json.dumps(titled), 'private-manual-task|manual:default')
+
+    def test_manual_claim_expiry_boundaries_and_false_idle_protection(self):
+        self.manual_board()
+        for offset in (180, 181, 454, 899):
+            with self.subTest(offset=offset):
+                view = self.sample(offset)
+                self.assertEqual(view['state'], 'busy')
+                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['rows'], [['task', offset]])
+        for offset in (900, 901, 962):
+            with self.subTest(expired_offset=offset):
+                view = self.sample(offset)
+                self.assertEqual(view['state'], 'unknown')
+                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['rows'], [None])
+                self.assertEqual(view['work'], [[0, []]])
+        for case, kwargs in [
+            ('ttl_above_limit', dict(task_expires=self.start + 454 + 902, run_expires=self.start + 454 + 902)),
+            ('future_start', dict(started_at=self.start + 455)),
+            ('heartbeat_before_start', dict(beat=self.start - 1)),
+            ('heartbeat_in_future', dict(beat=self.start + 455)),
+            ('bad_heartbeat_type', dict(beat='not-a-timestamp')),
+        ]:
+            with self.subTest(case=case):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(**kwargs)
+                view = self.sample(454)
+                self.assertEqual(view['state'], 'unknown')
+                self.assertEqual(view['rows'], [None])
+
+    def test_manual_claim_rejects_wrong_owner_equal_locks(self):
+        self.manual_board(assignee='default', profile='default',
+                          task_lock='manual:private-owner', run_lock='manual:private-owner',
+                          beat=None, task_expires=self.start + 900, run_expires=self.start + 900)
+        view = self.sample(454)
+        self.assertEqual(view['state'], 'unknown')
+        self.assertEqual(view['mode'], 'A')
+        self.assertEqual(view['rows'], [None])
+        self.assertEqual(view['work'], [[0, []]])
+        self.assertNotRegex(json.dumps(view), 'private-manual-task|private-owner|manual:|手動確認')
+
+    def test_manual_claim_rejects_invalid_identity_worker_and_flags(self):
+        cases = [
+            ('prefix_only', dict(task_lock='manual:', run_lock='manual:')),
+            ('empty_assignee_profile', dict(assignee='', profile='', task_lock='manual:', run_lock='manual:')),
+            ('whitespace_owner', dict(assignee='   ', profile='   ', task_lock='manual:   ', run_lock='manual:   ')),
+            ('leading_space_owner', dict(assignee=' default', profile=' default',
+                                         task_lock='manual: default', run_lock='manual: default')),
+            ('trailing_space_owner', dict(assignee='default ', profile='default ',
+                                          task_lock='manual:default ', run_lock='manual:default ')),
+            ('newline_owner', dict(assignee='default\n', profile='default\n',
+                                   task_lock='manual:default\n', run_lock='manual:default\n')),
+            ('nul_owner', dict(assignee='default\x00', profile='default\x00',
+                               task_lock='manual:default\x00', run_lock='manual:default\x00')),
+            ('bidi_owner', dict(assignee='default\u202e', profile='default\u202e',
+                                task_lock='manual:default\u202e', run_lock='manual:default\u202e')),
+            ('uppercase_prefix', dict(task_lock='MANUAL:default', run_lock='MANUAL:default')),
+            ('worker_prefix', dict(task_lock='worker:default', run_lock='worker:default')),
+            ('null_locks', dict(task_lock=None, run_lock=None)),
+            ('blob_locks', dict(task_lock=b'manual:default', run_lock=b'manual:default')),
+            ('mismatched_run_lock', dict(task_lock='manual:default', run_lock='manual:other')),
+            ('mismatched_task_lock', dict(task_lock='manual:other', run_lock='manual:default')),
+            ('missing_run_lock', dict(task_lock='manual:default', run_lock=None)),
+            ('missing_task_lock', dict(task_lock=None, run_lock='manual:default')),
+            ('assignee_profile_mismatch', dict(assignee='default', profile='other',
+                                               task_lock='manual:other', run_lock='manual:other')),
+            ('task_worker_pid_positive', dict(task_pid=4242)),
+            ('task_worker_pid_zero', dict(task_pid=0)),
+            ('run_worker_pid_positive', dict(run_pid=4242)),
+            ('run_worker_pid_zero', dict(run_pid=0)),
+            ('both_worker_pid', dict(task_pid=4242, run_pid=4242)),
+            ('mismatched_run_expiry', dict(run_expires=self.start + 899)),
+            ('null_run_expiry', dict(run_expires=None)),
+            ('text_run_expiry', dict(run_expires='not-an-expiry')),
+            ('blob_run_expiry', dict(run_expires=b'1800000900')),
+            ('goal_mode_one', dict(goal_mode=1)),
+            ('goal_mode_negative', dict(goal_mode=-1)),
+            ('goal_mode_null', dict(goal_mode=None)),
+            ('goal_mode_text', dict(goal_mode='false')),
+            ('goal_mode_float', dict(goal_mode=0.5)),
+            ('goal_mode_blob', dict(goal_mode=b'0')),
+            ('workflow_template_set', dict(workflow='tpl-1')),
+            ('workflow_template_empty_str', dict(workflow='')),
+            ('scheduled_until_set', dict(scheduled=self.start + 1200)),
+            ('scheduled_until_zero', dict(scheduled=0)),
+        ]
+        for case, kwargs in cases:
+            with self.subTest(case=case):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(**kwargs)
+                view = self.sample(454)
+                self.assertEqual(view['state'], 'unknown')
+                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['rows'], [None])
+                self.assertEqual(view['work'], [[0, []]])
+
+    def test_manual_claim_ordinary_and_legacy_schemas_have_no_exemption(self):
+        # Ordinary fresh task with worker metadata still works under 180s.
+        self.manual_board(task_lock='worker:abc', run_lock='worker:abc', task_pid=4242, run_pid=4242,
+                          goal_mode=1, workflow='wf-1', scheduled=self.start + 600)
+        fresh = self.sample(10)
+        self.assertEqual(fresh['state'], 'busy')
+        self.assertEqual(fresh['rows'], [['task', 10]])
+        # Same ordinary task becomes unknown once stale (>180s) without heartbeat.
+        stale = self.sample(454)
+        self.assertEqual(stale['state'], 'unknown')
+        self.assertEqual(stale['rows'], [None])
+        # Minimal legacy schema (no manual columns at all) gets no exemption.
+        self.reader = status.Collector(self.root, self.cfg)
+        self.manual_board(
+            drop_task_cols=('created_at', 'title', 'claim_lock', 'worker_pid', 'goal_mode',
+                            'workflow_template_id', 'scheduled_until'),
+            drop_run_cols=('claim_lock', 'claim_expires', 'worker_pid'),
+        )
+        self.assertEqual(self.sample(10)['state'], 'busy')
+        self.assertEqual(self.sample(454)['state'], 'unknown')
+        # Omitting any single manual column falls back to ordinary with no exemption.
+        for col in ('claim_lock', 'worker_pid', 'goal_mode', 'workflow_template_id', 'scheduled_until'):
+            with self.subTest(missing_task_col=col):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(drop_task_cols=(col,))
+                self.assertEqual(self.sample(454)['state'], 'unknown')
+        for col in ('claim_lock', 'claim_expires', 'worker_pid'):
+            with self.subTest(missing_run_col=col):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(drop_run_cols=(col,))
+                self.assertEqual(self.sample(454)['state'], 'unknown')
+
+    def test_manual_claim_completion_and_recovery(self):
+        self.manual_board()
+        active = self.sample(454)
+        self.assertEqual(active['state'], 'busy')
+        self.assertEqual(active['rows'], [['task', 454]])
+        self.assertNotRegex(json.dumps(active), 'private-manual-task|manual:default')
+        token = active['work_keys'][0][0]
+        # Expiry transitions to unknown (never idle).
+        expired = self.sample(900)
+        self.assertEqual(expired['state'], 'unknown')
+        self.assertEqual(expired['rows'], [None])
+        # Re-claim with a new manual run recovers cleanly using the new run's started_at.
+        self.sql(self.board, f'''
+            UPDATE task_runs SET status='failed',ended_at={self.start+901} WHERE id=1;
+            INSERT INTO task_runs(id,task_id,profile,status,started_at,ended_at,claim_lock,claim_expires,worker_pid)
+                VALUES(2,'private-manual-task','default','running',{self.start+901},NULL,
+                       'manual:default',{self.start+1801},NULL);
+            UPDATE tasks SET current_run_id=2,claim_expires={self.start+1801} WHERE id='private-manual-task';
+        ''')
+        reclaimed = self.sample(1100)
+        self.assertEqual(reclaimed['state'], 'busy')
+        self.assertEqual(reclaimed['rows'], [['task', 199]])
+        self.assertNotEqual(reclaimed['work_keys'][0][0], token)
+        self.assertNotRegex(json.dumps(reclaimed), 'private-manual-task|manual:default')
+        # Completion recovers cleanly to idle with today count, event, and notice.
+        self.sql(self.board, f'''
+            UPDATE tasks SET status='done',completed_at={self.start+1101} WHERE id='private-manual-task';
+            UPDATE task_runs SET status='done',ended_at={self.start+1101} WHERE id=2;
+            INSERT INTO task_events VALUES('private-manual-task',2,'completed',{self.start+1101});
+        ''')
+        done = self.sample(1102)
+        self.assertEqual(done['state'], 'idle')
+        self.assertEqual(done['rows'], [['idle', None]])
+        self.assertEqual(done['today'], 1)
+        self.assertEqual(done['notice'], self.start + 1101)
+        self.assertEqual(done['events'][0], [self.start + 1101, 0, 'completed'])

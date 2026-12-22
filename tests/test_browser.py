@@ -867,6 +867,244 @@ class Browser(unittest.TestCase):
         for text in [*names, title, '🔥 Plan', '⏰ cron', '💭 Letter', 'ほか14件', '167:59:59', '1:01:40']:
             self.assertIn('>'+text+'<', dom)
 
+    def test_parallel_column_stability(self):
+        long_title = 'Review CRON task: confirm morning delivery today'
+        cjk_title = '朝の定期レポート配信と最終確認の作業'
+        cases = [
+            ('seven-1080p', ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光', '月丘明里', '朝野小鳥'],
+             '1920,1280', '1920,1080', 1920, 1080),
+            ('seven-720p', ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光', '月丘明里', '朝野小鳥'],
+             '1280,920', '1280,720', 1280, 720),
+            ('five-1080p', ['花山春乃', '森川夏樹', '海原秋音', '雪谷冬香', '星空光'],
+             '1920,1280', '1920,1080', 1920, 1080),
+        ]
+        for case, names, dom_window, capture_window, expected_w, expected_h in cases:
+            with self.subTest(case=case):
+                self.cfg.update(agents={f'person{i}': name for i, name in enumerate(names)},
+                                avatars={}, show_titles=True)
+                n = len(names)
+                base_view = dashboard.demo(self.cfg, 'busy')
+                at = base_view['at']
+
+                def make_view(step, member1_work, member1_cron=0):
+                    work = [
+                        [1, [['cron', 92, status.encode_title(long_title)]]],
+                        member1_work,
+                        [1, [['task', 15, None]]],
+                    ]
+                    if n >= 7:
+                        work.append([1, [['turn', 40, status.encode_title(cjk_title)]]])
+                    while len(work) < n:
+                        work.append([0, []])
+                    rows = [items[0][:2] if count else ['idle', None] for count, items in work]
+                    cron = [1, member1_cron, *[0]*(n-2)]
+                    titles = [None]*n
+                    if n >= 7:
+                        titles[3] = status.encode_title(cjk_title)
+                    cron_titles = [status.encode_title(long_title), *[None]*(n-1)]
+                    return dict(
+                        base_view, at=at+step, until=at+step+5, mode='A', state='busy', gateway=0,
+                        rows=rows, cron=cron, work=work, titles=titles, cron_titles=cron_titles,
+                        events=[], history=[], notice=None,
+                    )
+
+                views = {
+                    'single1': make_view(0, [1, [['turn', 63, None]]]),
+                    'parallel2': make_view(1, [2, [['turn', 64, None], ['turn', 32, None]]]),
+                    'parallel3': make_view(2, [3, [['turn', 65, None], ['turn', 33, None],
+                                                   ['task', 20, status.encode_title('Plan')]]]),
+                    'return1': make_view(3, [1, [['turn', 66, None]]]),
+                    'overflow': make_view(4, [17, [['turn', 67, status.encode_title('Letter')],
+                                                   ['task', 21, None], ['cron', 9, None]]], member1_cron=1),
+                    'return2': make_view(5, [1, [['turn', 68, None]]]),
+                }
+                phase_order = ['single1', 'parallel2', 'parallel3', 'return1', 'overflow', 'return2']
+                check = f'''
+                  const transitionViews = {json.dumps(views)};
+                  const phaseOrder = {json.dumps(phase_order)};
+                  const range = document.createRange();
+                  const textRect = el => {{ range.selectNodeContents(el); return range.getBoundingClientRect(); }};
+                  const rectObj = r => ({{left: +r.left.toFixed(2), right: +r.right.toFixed(2),
+                                          top: +r.top.toFixed(2), bottom: +r.bottom.toFixed(2),
+                                          width: +r.width.toFixed(2), height: +r.height.toFixed(2)}});
+                  function measurePhase(phase) {{
+                    const screen = document.querySelector('section').getBoundingClientRect();
+                    const footerTop = document.querySelector('footer').getBoundingClientRect().top;
+                    const ordered = [...$('roster').children];
+                    const members = rows.map((row, idx) => {{
+                      const parallel = row.classList.contains('parallel');
+                      const rRect = row.getBoundingClientRect();
+                      const avatarRect = row.firstChild.getBoundingClientRect();
+                      const nameRect = textRect(row.children[1]);
+                      const workLefts = parallel
+                        ? [...row.querySelectorAll('small>span>span')].map(e => +textRect(e).left.toFixed(2))
+                        : [+textRect(row.children[2]).left.toFixed(2)];
+                      const timerRights = parallel
+                        ? [...row.querySelectorAll('small>span>time')].map(e => +textRect(e).right.toFixed(2))
+                        : [+textRect(row.children[3]).right.toFixed(2)];
+                      const sub = row.children[4];
+                      let title = null;
+                      if (!parallel && sub.textContent) {{
+                        const tRect = textRect(sub);
+                        const spanRect = textRect(row.children[2]);
+                        const timeRect = textRect(row.children[3]);
+                        title = {{
+                          text: sub.textContent,
+                          ...rectObj(tRect),
+                          scrollWidth: sub.scrollWidth, clientWidth: sub.clientWidth,
+                          scrollHeight: sub.scrollHeight, clientHeight: sub.clientHeight,
+                          fits: tRect.width > 0 && tRect.right <= rRect.right + 0.5 &&
+                                tRect.top >= Math.max(spanRect.bottom, timeRect.bottom) - 0.5 &&
+                                tRect.bottom <= rRect.bottom + 0.5 &&
+                                sub.scrollWidth <= sub.clientWidth && sub.scrollHeight <= sub.clientHeight,
+                        }};
+                      }}
+                      let parallelCheck = null;
+                      if (parallel) {{
+                        const detailLines = [...row.querySelectorAll('small>span')];
+                        const workEdge = Math.min(...workLefts);
+                        const sumRect = textRect(row.children[2]);
+                        const badgeEl = row.children[3];
+                        const hasBadge = badgeEl.textContent.length > 0;
+                        const badgeRect = hasBadge ? textRect(badgeEl) : null;
+                        const badgeOk = !hasBadge || (
+                          badgeRect.width > 0 && badgeRect.right <= workEdge - 1 &&
+                          badgeRect.bottom <= rRect.bottom + 0.5 &&
+                          (badgeRect.top >= sumRect.bottom - 0.5 ||
+                           (badgeRect.left >= nameRect.right + 2 && badgeRect.bottom <= sumRect.top + 0.5))
+                        );
+                        parallelCheck = {{
+                          detailCount: detailLines.length,
+                          summaryText: row.children[2].textContent,
+                          badgeText: badgeEl.textContent,
+                          nameRight: +nameRect.right.toFixed(2),
+                          summaryRight: +sumRect.right.toFixed(2),
+                          badgeRight: badgeRect ? +badgeRect.right.toFixed(2) : null,
+                          col2Fit: nameRect.right <= workEdge - 1 && sumRect.right <= workEdge - 1 &&
+                                   sumRect.top >= nameRect.bottom - 0.5 && sumRect.bottom <= rRect.bottom + 0.5 && badgeOk,
+                          detailFit: detailLines.every(l => {{
+                            const lr = textRect(l.querySelector('span')), tr = textRect(l.querySelector('time'));
+                            const box = l.getBoundingClientRect();
+                            return lr.width > 0 && tr.width > 0 && lr.right < tr.left && tr.right <= box.right + 0.5;
+                          }}),
+                        }};
+                      }}
+                      const noClip = [row, ...row.querySelectorAll('b,span,time,small')].every(
+                        e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight
+                      );
+                      return {{
+                        index: idx,
+                        name: row.children[1].textContent,
+                        parallel,
+                        avatarLeft: +avatarRect.left.toFixed(2),
+                        nameLeft: +nameRect.left.toFixed(2),
+                        nameRight: +nameRect.right.toFixed(2),
+                        rowTop: +rRect.top.toFixed(2),
+                        rowBottom: +rRect.bottom.toFixed(2),
+                        rowHeight: +rRect.height.toFixed(2),
+                        workLefts,
+                        timerRights,
+                        title,
+                        parallelCheck,
+                        noClip,
+                      }};
+                    }});
+                    return {{
+                      phase,
+                      screen: rectObj(screen),
+                      footerFit: ordered.at(-1).getBoundingClientRect().bottom <= footerTop + 0.5,
+                      order: ordered.map(r => r.children[1].textContent),
+                      members,
+                    }};
+                  }}
+                  pending.addEventListener('load', () => {{
+                    const report = {{}};
+                    report.single1 = measurePhase('single1');
+                    for (const phase of phaseOrder.slice(1)) {{
+                      snapshot = transitionViews[phase];
+                      render(snapshot.at);
+                      report[phase] = measurePhase(phase);
+                    }}
+                    document.body.dataset.report = JSON.stringify(report);
+                  }});
+                '''
+                options = dict(view=views['single1'], setup='Math.random=()=>0;', reduced=True)
+                dom = self.render(None, check, window=dom_window, **options)
+                raw = dom.partition('data-report="')[2].partition('"')[0].replace('&quot;', '"')
+                report = json.loads(raw)
+
+                if destination := os.environ.get('WAFFLE_TEST_CAPTURES'):
+                    dest = Path(destination)
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / f'{case}-coords.json').write_text(
+                        json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8'
+                    )
+                    for phase in ('single1', 'parallel2', 'parallel3', 'return1', 'overflow'):
+                        steps = phase_order[:phase_order.index(phase) + 1]
+                        cap_check = f'''
+                          const transitionViews = {json.dumps(views)};
+                          const steps = {json.dumps(steps)};
+                          pending.addEventListener('load', () => {{
+                            for (const p of steps.slice(1)) {{
+                              snapshot = transitionViews[p];
+                              render(snapshot.at);
+                            }}
+                          }});
+                        '''
+                        self.render(None, cap_check, window=capture_window,
+                                    capture=dest / f'{case}-{phase}.png', **options)
+
+                scale = expected_w / 1920.0
+                expected_avatar = 80.0 * scale
+                expected_name = 170.0 * scale
+                expected_work = 410.0 * scale
+                expected_timer = 1180.0 * scale
+                initial = report['single1']
+                self.assertAlmostEqual(initial['screen']['width'], expected_w, delta=0.5)
+                self.assertAlmostEqual(initial['screen']['height'], expected_h, delta=0.5)
+
+                expected_details = {'single1': 0, 'parallel2': 2, 'parallel3': 3,
+                                    'return1': 0, 'overflow': 3, 'return2': 0}
+                for phase in phase_order:
+                    st = report[phase]
+                    with self.subTest(phase=phase):
+                        self.assertTrue(st['footerFit'], st)
+                        self.assertEqual(st['order'], names)
+                        for idx, member in enumerate(st['members']):
+                            base = initial['members'][idx]
+                            self.assertAlmostEqual(member['avatarLeft'], expected_avatar, delta=0.5, msg=member)
+                            self.assertAlmostEqual(member['nameLeft'], expected_name, delta=0.5, msg=member)
+                            self.assertAlmostEqual(member['avatarLeft'], base['avatarLeft'], delta=0.5, msg=member)
+                            self.assertAlmostEqual(member['nameLeft'], base['nameLeft'], delta=0.5, msg=member)
+                            for wl in member['workLefts']:
+                                self.assertAlmostEqual(wl, expected_work, delta=0.5, msg=(phase, member))
+                                self.assertAlmostEqual(wl, base['workLefts'][0], delta=0.5, msg=(phase, member))
+                            for tr in member['timerRights']:
+                                self.assertAlmostEqual(tr, expected_timer, delta=0.5, msg=(phase, member))
+                                self.assertAlmostEqual(tr, base['timerRights'][0], delta=0.5, msg=(phase, member))
+                            self.assertTrue(member['noClip'], (phase, member))
+                            if idx != 1:
+                                self.assertFalse(member['parallel'], (phase, member))
+                                self.assertAlmostEqual(member['rowTop'], base['rowTop'], delta=0.5, msg=(phase, member))
+                                self.assertAlmostEqual(member['rowHeight'], base['rowHeight'], delta=0.5, msg=(phase, member))
+                                if base['title'] is not None:
+                                    self.assertIsNotNone(member['title'], (phase, member))
+                                    self.assertAlmostEqual(member['title']['left'], expected_work, delta=0.5, msg=(phase, member))
+                                    self.assertAlmostEqual(member['title']['left'], base['title']['left'], delta=0.5, msg=(phase, member))
+                                    self.assertTrue(member['title']['fits'], (phase, member))
+                            else:
+                                exp_d = expected_details[phase]
+                                self.assertEqual(member['parallel'], exp_d > 1, (phase, member))
+                                if exp_d > 1:
+                                    pc = member['parallelCheck']
+                                    self.assertEqual(pc['detailCount'], exp_d, (phase, pc))
+                                    self.assertTrue(pc['col2Fit'], (phase, pc))
+                                    self.assertTrue(pc['detailFit'], (phase, pc))
+                                    if phase == 'overflow':
+                                        self.assertEqual(pc['badgeText'], 'ほか14件', pc)
+                                    else:
+                                        self.assertEqual(pc['badgeText'], '', pc)
+
     def test_cron_phrases_survive_parallel_count_changes(self):
         self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'})
         dom = self.render('idle', '''
@@ -1058,6 +1296,46 @@ class Browser(unittest.TestCase):
         for text in ['data-mode="C"', 'data-scene="dusk"', '>東京<', '>17:42<', 'data-sky="part"',
                      '5 月 12 日　火曜日<', '17:40 JST 更新', '>18.5</span><sup>°C<']:
             self.assertIn(text, dom)
+
+    def test_manual_claim_footer_signal_from_sqlite(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.cfg.update(agents={'default': '花山春乃'}, show_titles=True)
+        self.cfg = source.cfg
+        source.reader = status.Collector(source.root, source.cfg)
+        source.manual_board(assignee='default', profile='default',
+                            task_lock='manual:default', run_lock='manual:default', title='手動確認')
+        active = source.sample(454)
+        self.assertNotRegex(json.dumps(active), 'private-manual-task|manual:default')
+        dom = self.render(None, view=active, setup='Math.random=()=>0;')
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">作業中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+        self.assertIn('id="active">1<', dom)
+        self.assertIn('>07:34<', dom)
+        self.assertIn('>手動確認<', dom)
+        self.assertNotRegex(dom, 'private-manual-task|manual:default')
+
+        expired = source.sample(900)
+        self.assertEqual(expired['state'], 'unknown')
+        dom = self.render(None, view=expired, setup='Math.random=()=>0;')
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">確認不可<', dom)
+        self.assertNotIn('id="signal">待機中<', dom)
+
+        source.sql(source.board, f'''
+            UPDATE tasks SET status='done',completed_at={source.start+901} WHERE id='private-manual-task';
+            UPDATE task_runs SET status='done',ended_at={source.start+901} WHERE id=1;
+            INSERT INTO task_events VALUES('private-manual-task',1,'completed',{source.start+901});
+        ''')
+        recovered = source.sample(902)
+        self.assertEqual(recovered['state'], 'idle')
+        dom = self.render(None, view=recovered, setup='Math.random=()=>0;')
+        self.assertIn('id="signal">待機確認中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
 
 
 if __name__ == '__main__':

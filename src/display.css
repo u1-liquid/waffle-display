@@ -11,39 +11,36 @@ footer{position:absolute;bottom:42px;width:1760px;border-top:1px solid var(--lin
 main{display:grid;grid-template-columns:1100px 580px;gap:80px;margin-top:73px}
 h1{font-size:62px;letter-spacing:-2px;margin:0 0 34px}
 em{color:var(--accent);font-style:normal}
-article{display:grid;grid-template-columns:90px 240px 1fr auto;align-items:center;height:126px;border-top:1px solid var(--line);font-size:36px}
+article{display:grid;grid-template-columns:90px 240px minmax(0,1fr) auto;align-items:center;height:126px;border-top:1px solid var(--line);font-size:36px}
 article i{background:var(--color);color:ivory;width:64px;height:64px;border-radius:50%;font:italic bold 42px/64px Georgia,serif;text-align:center}
 article i{position:relative}article img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
-article:has(small:not(:empty)){grid-template-rows:72px 42px;align-content:center}
-article small{grid-column:2/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+article b{padding-right:12px}
+article:has(small:not(:empty)){align-content:center}
+article small{grid-column:3/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 article small:empty{display:none}
 article span{color:#dadbef}article time{font-size:28px;color:var(--accent)}
 article span.counted{font-size:32px}
 article.quiet{height:90px}
-#roster:has(>.parallel) article{grid-template-columns:90px var(--name-width,340px) minmax(0,1fr) auto}
-#roster:has(>.parallel) article small{grid-column:3/-1}
-#roster:has(>.parallel) article:not(.parallel):has(small:not(:empty)){
+article:not(.parallel):has(small:not(:empty)){
   grid-template-rows:auto auto;
   i,b{grid-row:1/3}
   >span{font-size:24px;line-height:36px}
   small{white-space:normal;overflow-wrap:anywhere;font-size:21px;line-height:25px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 }
-article.parallel:has(small:not(:empty)){grid-template-rows:50px 42px}
-.parallel i{grid-row:1/3}
-.parallel b{grid-column:2;grid-row:1;padding-right:12px}
-.parallel>span,.parallel>span.counted{grid-area:2/2;font-size:21px;white-space:nowrap}
-.parallel>time{grid-area:1/2;justify-self:end;font-size:19px;padding-right:12px}
-.parallel:has(>time:not(:empty)) b{padding-right:140px}
+article.parallel:has(small:not(:empty)){grid-template-rows:auto auto}
+article.parallel:has(>time:not(:empty)){grid-template-rows:auto auto auto}
+.parallel i{grid-row:1/-1}
+.parallel b{grid-column:2;grid-row:1;line-height:1.15}
+.parallel>span,.parallel>span.counted{grid-area:2/2;font-size:16px;line-height:21px;padding-right:12px;white-space:nowrap}
+.parallel>time{grid-area:3/2;justify-self:start;font-size:16px;line-height:20px;letter-spacing:0;padding-right:12px}
 .parallel>time:empty{display:none}
-.parallel small{grid-row:1/3;font-size:25px;letter-spacing:0}
+.parallel small{grid-row:1/-1;font-size:25px;letter-spacing:0}
 .parallel small>span{display:flex;gap:16px;align-items:center;line-height:38px}
 .parallel small span span{flex:1;overflow:hidden;text-overflow:ellipsis}
 .parallel small time{font-size:25px}
 #roster:has(>:nth-child(6)){
   article{height:92px;font-size:30px}
   article.quiet{height:82px}
-  article:has(small:not(:empty)){grid-template-rows:48px 34px}
-  --name-width:400px;
   article.parallel small>span{line-height:29px;font-size:22px}
   article.parallel small time{font-size:22px}
 }
