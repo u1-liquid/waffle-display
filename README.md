@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-A local, always-on display for [Hermes Agent](https://github.com/NousResearch/hermes-agent). See who's working, recent claims and completions, today's totals and ten minutes of CPU, memory and physical network throughput. After 60 seconds of confirmed inactivity the display becomes a landscape clock. New work brings the dashboard back on the next sample, without a cooldown.
+A local, always-on display for [Hermes Agent](https://github.com/NousResearch/hermes-agent). See who's working, recent claims and completions, today's totals and ten minutes of CPU, memory and physical network throughput. Confirmed inactivity switches immediately and continuously to the landscape clock. While work (including scheduled jobs) is running, the display shows Mission Control and automatically switches to the ambient clock for one minute around each 10-minute boundary (`[−30s, +30s)` in the displayed local clock, e.g. `:09:30`–`:10:29` and `:59:30`–`:00:29`), continuing to refresh in the background and returning to the latest work at `+30s`. New work outside that window brings the dashboard back on the next sample, without a cooldown.
 
 ![Active dashboard with fictional agents and system graphs](docs/images/busy.png)
 ![Idle clock with synthetic Tokyo weather at dusk](docs/images/idle.png)
@@ -48,9 +48,9 @@ Choose an IANA zone supported by **both** Python `zoneinfo` and the display brow
 
 ### Scheduled work
 
-Mission Control counts active people and their work separately. `2 / 5 人 · 5 件実行中` means two of five people are running five items between them. `×N` groups concurrent work under one avatar. Each row shows up to three items with individual elapsed times and a count of any remaining items. `⏰` marks scheduled work. Cron alone brings back Mission Control. Ambient needs 60 continuous seconds of confirmed idle after work ends.
+Mission Control counts active people and their work separately. `2 / 5 人 · 5 件実行中` means two of five people are running five items between them. `×N` groups concurrent work under one avatar. Each row shows up to three items with individual elapsed times and a count of any remaining items. `⏰` marks scheduled work. Cron alone counts as active work (returning to Mission Control outside the periodic 10-minute ambient window). When all work ends, confirmed idle switches immediately and continuously to Ambient without a 60-second wait.
 
-While jobs run under `other_profiles`, the heading shows their combined count (e.g. `表示外のCRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row can read `待機中`; only the landscape confirms inactivity. An expired sample clears job markers and titles and shows `確認不可` (unavailable) in the footer.
+While jobs run under `other_profiles`, the heading shows their combined count (e.g. `表示外のCRON ×2`) without names, IDs or extra rows. These jobs do not increase the active roster count. A missing row can read `待機中`, and active work also shows the landscape during the one-minute periodic ambient window (keeping `作業中` or `ゲートウェイ稼働` in the footer); confirmed inactivity is shown by the landscape together with `待機中` in the footer. An expired sample clears job markers and titles and shows `確認不可` (unavailable) in the footer.
 
 The collector reads `cron/executions.db` under each profile home, including `other_profiles`. A home without cron history needs no ledger. Only started, unfinished `running` attempts with a matching live Linux process and less than two hours since the last progress update (or claim if no update) count. Claims and finished jobs do not count. An unreadable ledger, uncertain process identity, stalled run or unresolved handoff prevents confirmed idle. Gateway counts can overlap the roster; do not add them together.
 

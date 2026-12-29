@@ -308,6 +308,20 @@ def manual_claim(profile, task_lock, run_lock, task_pid, run_pid, expiry, run_ex
             and workflow is None and scheduled is None)
 
 
+def corroborated_late_heartbeat(db, task, run, start, beat):
+    if type(task) is not str or not task or type(run) is not int or type(beat) is not int:
+        return False
+    exact, bad = db.execute('''
+        SELECT count(*) FILTER(WHERE typeof(created_at)='integer' AND created_at=?),
+               count(*) FILTER(WHERE typeof(created_at)<>'integer' OR created_at<? OR created_at>?)
+        FROM task_events
+        WHERE typeof(task_id)='text' AND task_id=? COLLATE BINARY
+          AND typeof(run_id)='integer' AND run_id=?
+          AND typeof(kind)='text' AND kind='heartbeat' COLLATE BINARY''',
+        (beat, start, beat, task, run)).fetchone()
+    return exact >= 1 and bad == 0
+
+
 def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_titles=False):
     work = {}
     with database(path) as db:
@@ -351,7 +365,7 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
             expiry = timestamp(expiry)
             start = timestamp(start)
             last = start if beat is None else timestamp(beat)
-            if (not (start < expiry <= now+901 and start <= last <= now and last <= expiry)
+            if (not (start < expiry <= now+901 and start <= last <= now)
                     or (has_created and not timestamp(created) <= start)):
                 valid = False
                 continue
@@ -365,6 +379,11 @@ def board(path, now, midnight, roster, other_profiles=(), aliases=None, show_tit
                     or (has_pids and not is_manual and not (
                         task_pid == run_pid and (task_pid is None or (type(task_pid) is int and task_pid > 0))))):
                 valid = False
+                continue
+            if last > expiry:
+                if not (is_manual and type(expiry) is int and expiry < beat <= now
+                        and corroborated_late_heartbeat(db, task, run, start, beat)):
+                    valid = False
                 continue
             if expiry <= now:
                 continue
@@ -463,11 +482,11 @@ class Collector:
         self.roster = list(cfg['agents'])
         self.profiles = self.roster + cfg['other_profiles']
         self.zone = ZoneInfo(cfg['timezone'])
-        self.previous_net = self.last = self.idle_since = self.previous_cpu = None
+        self.previous_net = self.last = self.previous_cpu = None
         self.history = deque(maxlen=301)
         self.active_keys = {}
         self.watermark = self.identity = None
-        self.idle_stamp = self.last_stamp = 0.0
+        self.last_stamp = 0.0
 
     def gateway(self, now):
         with (self.root/'gateway_state.json').open('rb') as f:
@@ -491,7 +510,6 @@ class Collector:
             if unit['wedged']:
                 wedged.add((unit['job_id'], unit['pid']))
         if self.identity != identity:
-            self.idle_since = None
             self.last_stamp = 0.0
             self.identity = identity
         if stamp.timestamp() < self.last_stamp:
@@ -503,7 +521,7 @@ class Collector:
         wall, mono, deadline = self.last or (0, 0, 0)
         continuous = (0 < tick-mono <= 4 and wall < now <= deadline and abs((now-wall)-(tick-mono)) < 1)
         if not continuous:
-            self.idle_since = self.previous_cpu = None
+            self.previous_cpu = None
             self.history.clear()
         self.previous_net, rates = network(self.previous_net, tick-mono if continuous else 0, self.cfg['interfaces'])
         midnight = datetime.fromtimestamp(now, self.zone).replace(hour=0, minute=0, second=0, microsecond=0, fold=0).timestamp()
@@ -624,18 +642,13 @@ class Collector:
         events = [[int(when), who, kind] if title is None else [int(when), who, kind, title]
                   for when, kind, who, title, _, _ in merged]
         self.last = now, tick, until
-        if state != 'idle' or notice or (continuous and any(e[0] >= int(wall) for e in kanban_events)):
-            self.idle_since = None
-        elif self.idle_since is None:
-            self.idle_since, self.idle_stamp = tick, self.last_stamp
-        idle = self.idle_since is not None and tick-self.idle_since >= 60 and self.last_stamp > self.idle_stamp
         self.previous_cpu, cpu, memory = resources(self.previous_cpu)
         while self.history and self.history[0][0] < now-600:
             self.history.popleft()
         self.history.append([int(now), cpu, memory, *rates])
         return dict(state=state, gateway=aggregate, titles=labels, rows=rows, work=groups, work_keys=work_keys,
                     cron=cron, cron_titles=cron_titles, other_cron=other_cron,
-                    until=until, at=now, mode='C' if idle else 'A', today=today, waiting=waiting,
+                    until=until, at=now, mode='C' if state == 'idle' else 'A', today=today, waiting=waiting,
                     notice=notice, events=events, history=list(self.history))
 
 

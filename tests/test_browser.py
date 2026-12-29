@@ -410,13 +410,14 @@ class Browser(unittest.TestCase):
                                          ('private-two','failed',NULL,NULL,NULL,'2027-01-15T16:59:00+09:00',
                                           NULL,'2027-01-15T17:00:02+09:00',0,'private-error');
         ''')
+        source.sql(source.state, "INSERT INTO session_turn_leases VALUES('item',1800000050,1800000300)")
         actions = ['失敗', '完了', '作業を受領']
         for long in ('W'*50, '庭'*50):
             with self.subTest(title=long):
                 self.cfg.update(show_titles=True,
                                 cron_names={'outside': {'private-one': 'A'+long, 'private-two': 'B'+long}})
                 source.sql(source.board, f"UPDATE tasks SET title='<b>{long}'")
-                view = source.sample(4)
+                view = source.sample(64)
                 self.assertNotIn('private-', json.dumps(view))
                 self.assertNotIn('outside', json.dumps(view))
                 dom = self.render(None, '''
@@ -448,7 +449,7 @@ class Browser(unittest.TestCase):
                 self.assertNotIn('class="work"', hidden)
                 self.assertIn('>Helper<', hidden)
                 self.cfg['activity_aliases'] = {}
-                anonymous = source.sample(6)
+                anonymous = source.sample(66)
                 self.assertTrue(all(len(event) == 3 for event in anonymous['events']))
                 self.assertIn('>他のメンバー<', self.render(None, view=anonymous))
                 self.cfg['activity_aliases'] = {'outside': 'Helper'}
@@ -1150,16 +1151,15 @@ class Browser(unittest.TestCase):
             source.sql(home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at,expires_at)')
         source.reader = status.Collector(source.root, self.cfg)
         source.sql(source.state, "UPDATE sessions SET title='"+'庭'*48+"' WHERE id='twin'")
-        view = source.sample(4)
+        view = source.sample(64)
         source.sql(source.state, "DELETE FROM session_turn_leases WHERE conversation_id='item'")
-        two = source.sample(6)
+        two = source.sample(66)
         source.sql(source.state, 'DELETE FROM session_turn_leases')
-        one = source.sample(8)
+        one = source.sample(68)
         for home in (source.root, source.root/'profiles'/'art'):
             source.sql(home/'cron'/'executions.db', "UPDATE executions SET status='completed'")
-        idle = source.sample(10)
-        for offset in range(12, 71, 2):
-            ambient = source.sample(offset)
+        idle = source.sample(70)
+        ambient = source.sample(72)
         dom = self.render(None, '''
           pending.addEventListener('load',()=>{
             const data=document.body.dataset, rect=e=>e.getBoundingClientRect();
@@ -1180,16 +1180,16 @@ class Browser(unittest.TestCase):
         def value(key):
             return dom.partition(f'data-{key}="')[2].partition('"')[0]
         self.assertEqual(value('heading'), '2 / 5 人 · 5 件実行中')
-        self.assertRegex(value('start'), r'×3.*Redraw the garden\s*00:14.*庭+\s*00:14.*⏰.*Report\s*00:04.*×2.*Morning\s*00:04.*Evening\s*00:02')
-        self.assertRegex(value('tick'), r'Report\s*00:05.*Evening\s*00:03')
+        self.assertRegex(value('start'), r'×3.*Redraw the garden\s*01:14.*庭+\s*01:14.*⏰.*Report\s*01:04.*×2.*Morning\s*01:04.*Evening\s*01:02')
+        self.assertRegex(value('tick'), r'Report\s*01:05.*Evening\s*01:03')
         self.assertEqual(value('fit'), 'true')
         self.assertIn('ほか14件', value('overflow'))
         self.assertNotRegex(value('mask'), 'Redraw|庭|Report|Morning|Evening')
         self.assertNotIn('Redraw', value('two'))
-        self.assertRegex(value('two'), r'×2.*庭+\s*00:16.*Report\s*00:06')
+        self.assertRegex(value('two'), r'×2.*庭+\s*01:16.*Report\s*01:06')
         self.assertNotIn('庭', value('one'))
-        self.assertRegex(value('one'), r'⏰ .*00:08.*Report')
-        self.assertTrue(value('idle').startswith('A|'))
+        self.assertRegex(value('one'), r'⏰ .*01:08.*Report')
+        self.assertTrue(value('idle').startswith('C|'))
         self.assertNotIn('⏰', value('idle'))
         self.assertTrue(value('ambient').startswith('C|'))
 
@@ -1321,14 +1321,13 @@ class Browser(unittest.TestCase):
 
         expired = source.sample(900)
         self.assertEqual(expired['state'], 'idle')
-        self.assertEqual(expired['mode'], 'A')
+        self.assertEqual(expired['mode'], 'C')
         self.assertEqual(expired['today'], 0)
         dom = self.render(None, view=expired, setup='Math.random=()=>0;')
-        self.assertIn('data-mode="A"', dom)
-        self.assertIn('id="signal">待機確認中<', dom)
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('id="signal">待機中<', dom)
         self.assertIn('本日完了　0 件', dom)
         self.assertNotIn('id="signal">確認不可<', dom)
-        self.assertNotIn('id="signal">待機中<', dom)
 
         source.sql(source.board, f'''
             UPDATE tasks SET status='done',completed_at={source.start+901} WHERE id='private-manual-task';
@@ -1337,8 +1336,10 @@ class Browser(unittest.TestCase):
         ''')
         recovered = source.sample(902)
         self.assertEqual(recovered['state'], 'idle')
+        self.assertEqual(recovered['mode'], 'C')
         dom = self.render(None, view=recovered, setup='Math.random=()=>0;')
-        self.assertIn('id="signal">待機確認中<', dom)
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('id="signal">待機中<', dom)
         self.assertIn('本日完了　1 件', dom)
         self.assertNotIn('id="signal">確認不可<', dom)
 
@@ -1403,21 +1404,20 @@ class Browser(unittest.TestCase):
         self.assertNotRegex(json.dumps(healthy_view), 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
         self.assertNotRegex(dom, 'private-|manual:|期限切れ手動作業|別ボード期限切れ')
 
-        # Healthy manual task transitions through exact expiry (offset=900) into idle grace, then Ambient.
-        grace_view = source.sample(900)
-        capture_stage('only-expired-grace', grace_view)
-        dom = self.render(None, view=grace_view, setup='Math.random=()=>0;', window='1920,1080')
-        self.assertEqual((grace_view['state'], grace_view['mode']), ('idle', 'A'))
-        self.assertIn('data-mode="A"', dom)
-        self.assertIn('id="signal">待機確認中<', dom)
+        # Healthy manual task transitions through exact expiry (offset=900) immediately and continuously into Ambient.
+        ambient_first = source.sample(900)
+        capture_stage('only-expired-ambient-immediate', ambient_first)
+        dom = self.render(None, view=ambient_first, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertEqual((ambient_first['state'], ambient_first['mode']), ('idle', 'C'))
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('id="signal">待機中<', dom)
         self.assertIn('id="active">0<', dom)
         self.assertIn('本日完了　2 件　　 待ち　2 件', dom)
         self.assertNotIn('id="signal">確認不可<', dom)
-        self.assertNotIn('id="signal">待機中<', dom)
 
         for offset in range(902, 960, 2):
             step = source.sample(offset)
-            self.assertEqual((step['state'], step['mode']), ('idle', 'A'))
+            self.assertEqual((step['state'], step['mode']), ('idle', 'C'))
         ambient_view = source.sample(960)
         capture_stage('only-expired-ambient', ambient_view)
         dom = self.render(None, view=ambient_view, setup='Math.random=()=>0;', window='1920,1080')
@@ -1461,6 +1461,465 @@ class Browser(unittest.TestCase):
         self.assertEqual((incoherent_view['state'], incoherent_view['mode']), ('unknown', 'A'))
         self.assertIn('data-mode="A"', dom)
         self.assertIn('id="signal">確認不可<', dom)
+
+    def _corroborated_late_heartbeat_source(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.cfg.update(agents={'default': '花山春乃', 'art': '森野秋人'}, boards=['personal'], show_titles=True)
+        self.cfg = source.cfg
+        source.gateway['served_profiles'] = ['default', 'art']
+        art_home = source.root/'profiles'/'art'
+        art_home.mkdir(parents=True)
+        source.sql(art_home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        source.reader = status.Collector(source.root, source.cfg)
+
+        exp = source.start - 59100
+        st = source.start - 60000
+        beat = exp + 57753
+        source.manual_board(task_id='private-expired-same', assignee='art', profile='art',
+                            started_at=st, task_expires=exp, run_expires=exp, beat=beat,
+                            task_lock='manual:art', run_lock='manual:art', title='期限切れ心拍手動')
+        source.sql(source.board, f"INSERT INTO task_events VALUES('private-expired-same',1,'heartbeat',{beat})")
+        personal = source.root/'kanban'/'boards'/'personal'/'kanban.db'
+        source.manual_board(path=personal, task_id='private-expired-cross', assignee='art', profile='art',
+                            started_at=st, task_expires=exp, run_expires=exp, beat=beat,
+                            task_lock='manual:art', run_lock='manual:art', title='別ボード期限切れ心拍')
+        source.sql(personal, f"INSERT INTO task_events VALUES('private-expired-cross',1,'heartbeat',{beat})")
+        return source, personal
+
+    def test_corroborated_late_manual_heartbeat_rendered_from_sqlite(self):
+        source, _ = self._corroborated_late_heartbeat_source()
+        # Expired-only corroborated claims render immediately as Ambient without 確認不可.
+        expired_only = source.sample(454)
+        self.assertEqual((expired_only['state'], expired_only['mode']), ('idle', 'C'))
+        dom = self.render(None, view=expired_only, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertIn('data-mode="C"', dom)
+        self.assertIn('id="signal">待機中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+        self.assertNotRegex(dom, 'private-|manual:|期限切れ心拍手動|別ボード期限切れ心拍')
+
+    def test_corroborated_late_manual_heartbeat_mixed_healthy_rendered_from_sqlite(self):
+        source, _ = self._corroborated_late_heartbeat_source()
+        # Mixed healthy work renders Mission Control with healthy work and excludes expired claims.
+        source.sql(source.board, f'''
+            INSERT INTO tasks VALUES('private-healthy','default','running',2,{source.start+900},NULL,NULL,
+                {source.start-3600},'設計レビュー','manual:default',NULL,0,NULL,NULL);
+            INSERT INTO task_runs VALUES(2,'private-healthy','default','running',{source.start},NULL,
+                'manual:default',{source.start+900},NULL);
+            INSERT INTO tasks(id,status) VALUES('private-ready-root','ready');
+            INSERT INTO tasks(id,status,completed_at) VALUES('private-done-root','done',{source.start+10});
+        ''')
+        mixed = source.sample(456)
+        self.assertEqual((mixed['state'], mixed['mode']), ('busy', 'A'))
+        dom = self.render(None, view=mixed, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">作業中<', dom)
+        self.assertNotIn('id="signal">確認不可<', dom)
+        self.assertIn('>設計レビュー<', dom)
+        self.assertNotRegex(dom, 'private-|manual:|期限切れ心拍手動|別ボード期限切れ心拍')
+
+    def test_corroborated_late_manual_heartbeat_uncorroborated_rendered_from_sqlite(self):
+        source, personal = self._corroborated_late_heartbeat_source()
+        # Negative control: removing corroborating heartbeat event restores unknown / 確認不可.
+        source.sql(personal, "DELETE FROM task_events WHERE kind='heartbeat'")
+        uncorroborated = source.sample(458)
+        self.assertEqual((uncorroborated['state'], uncorroborated['mode']), ('unknown', 'A'))
+        dom = self.render(None, view=uncorroborated, setup='Math.random=()=>0;', window='1920,1080')
+        self.assertIn('data-mode="A"', dom)
+        self.assertIn('id="signal">確認不可<', dom)
+
+    def test_periodic_ambient_boundaries_and_hourly_wrap(self):
+        for tz, base_iso in [('Asia/Tokyo', '2026-05-12T17:00:00+09:00'),
+                             ('Asia/Kathmandu', '2026-05-12T17:00:00+05:45')]:
+            with self.subTest(timezone=tz):
+                self.cfg['timezone'] = tz
+                base = int(datetime.fromisoformat(base_iso).timestamp())
+                # Verify busy work, roster cron-only, and other_cron-only across boundaries and hourly wrap.
+                cases = [
+                    ('busy', dict(state='busy', mode='A', gateway=1, rows=[['turn', 120], *[None]*4],
+                                  cron=[0]*5, other_cron=0), 'ゲートウェイ稼働　1'),
+                    ('cron', dict(state='busy', mode='A', gateway=0, rows=[['cron', 60], *[['idle', None]]*4],
+                                  cron=[1, 0, 0, 0, 0], other_cron=0), '作業中'),
+                    ('other_cron', dict(state='busy', mode='A', gateway=0, rows=[['idle', None]]*5,
+                                        cron=[0]*5, other_cron=2), '作業中'),
+                ]
+                for label, overrides, expected_signal in cases:
+                    with self.subTest(work=label):
+                        view = dashboard.demo(self.cfg, 'busy')
+                        view.pop('work', None)
+                        view.update(overrides, at=base, until=base+5, events=[], history=[], notice=None)
+                        check = f'''
+                          const base = {base};
+                          const points = [
+                            ['b0929', 9*60+29], ['b0930', 9*60+30], ['b1000', 10*60],
+                            ['b1029', 10*60+29], ['b1030', 10*60+30],
+                            ['h5929', 59*60+29], ['h5930', 59*60+30], ['h0000', 60*60],
+                            ['h0029', 60*60+29], ['h0030', 60*60+30],
+                            ['m5929', 6*3600+59*60+29], ['m5930', 6*3600+59*60+30],
+                            ['m0029', 7*3600+29], ['m0030', 7*3600+30],
+                          ];
+                          const out = {{}};
+                          for (const [key, offset] of points) {{
+                            const t = base + offset;
+                            snapshot.at = t; snapshot.until = t + 5;
+                            receiveWeather([t - 60, 18.5, 64, 101, 21, 11, 20, false], t);
+                            render(t);
+                            out[key] = [document.body.dataset.mode, $('signal').textContent,
+                                        Boolean($('landscape').dataset.sky), $('now').textContent];
+                          }}
+                          document.body.dataset.out = JSON.stringify(out);
+                        '''
+                        dom = self.render(None, f'''
+                          pending.addEventListener('load', () => {{
+                            {check}
+                          }});
+                        ''', view=view, setup='Math.random=()=>0;')
+                        raw = dom.partition('data-out="')[2].partition('"')[0].replace('&quot;', '"')
+                        out = json.loads(raw)
+                        for key, exp_mode, exp_sky in [
+                            ('b0929', 'A', False), ('b0930', 'C', True), ('b1000', 'C', True),
+                            ('b1029', 'C', True), ('b1030', 'A', False),
+                            ('h5929', 'A', False), ('h5930', 'C', True), ('h0000', 'C', True),
+                            ('h0029', 'C', True), ('h0030', 'A', False),
+                            ('m5929', 'A', False), ('m5930', 'C', True),
+                            ('m0029', 'C', True), ('m0030', 'A', False),
+                        ]:
+                            with self.subTest(point=key):
+                                mode_val, sig_val, has_sky, _ = out[key]
+                                self.assertEqual(mode_val, exp_mode, (key, out[key]))
+                                self.assertEqual(has_sky, exp_sky, (key, out[key]))
+                                self.assertEqual(sig_val, expected_signal, (key, out[key]))
+                                self.assertNotEqual(sig_val, '待機中')
+
+    def test_periodic_ambient_refresh_reload_transitions_and_safeguards(self):
+        base = int(datetime.fromisoformat('2026-05-12T17:00:00+09:00').timestamp())
+        self.cfg['show_titles'] = True
+
+        # 1. Reload without drift: fresh page loads at each timestamp choose the exact displayed-clock mode.
+        for label, offset, exp_mode in [('r0929', 9*60+29, 'A'), ('r0930', 9*60+30, 'C'),
+                                        ('r1005', 10*60+5, 'C'), ('r1029', 10*60+29, 'C'),
+                                        ('r1030', 10*60+30, 'A')]:
+            with self.subTest(reload=label):
+                t = base + offset
+                view = dashboard.demo(self.cfg, 'busy')
+                view.update(at=t, until=t+5, events=[], history=[], notice=None)
+                dom = self.render(None, view=view, setup='Math.random=()=>0;')
+                self.assertIn(f'data-mode="{exp_mode}"', dom)
+                self.assertIn('id="signal">ゲートウェイ稼働　1<', dom)
+
+        # 2. Refresh during Ambient updates latest work revealed at exit, plus starts/ends inside & outside,
+        #    plus stale/unknown/privacy safeguards inside Ambient window.
+        t_enter = base + 9*60 + 30
+        initial = dashboard.demo(self.cfg, 'busy')
+        initial.pop('work', None)
+        initial.update(at=t_enter, until=t_enter+5, gateway=1,
+                       rows=[['turn', 60], *[None]*4], cron=[0]*5,
+                       titles=[status.encode_title('Initial task'), *[None]*4],
+                       events=[], history=[], notice=None)
+        check = f'''
+          pending.addEventListener('load', () => {{
+            const base = {base};
+            const out = {{}};
+            const snap = (t, extra) => ({{...snapshot, at: t, until: t + 5, ...extra}});
+            const rec = (k, t) => {{
+              render(t);
+              out[k] = [document.body.dataset.mode, $('signal').textContent,
+                        Boolean($('landscape').dataset.sky), $('active').textContent,
+                        rows[0].children[4].textContent, rows[1].children[4].textContent];
+            }};
+            // Enter Ambient at 09:30 with initial work.
+            rec('enter', base + 9*60 + 30);
+            // Refresh during Ambient at 10:00 with updated work; remain Ambient through 10:29, exit at 10:30 with latest work.
+            snapshot = snap(base + 10*60, {{
+              rows: [null, ['turn', 12], null, null, null],
+              titles: [null, '{status.encode_title("Updated work")}', null, null, null],
+            }});
+            rec('mid_refresh', base + 10*60);
+            snapshot = snap(base + 10*60 + 29, {{}});
+            rec('before_exit', base + 10*60 + 29);
+            snapshot = snap(base + 10*60 + 30, {{}});
+            rec('after_exit', base + 10*60 + 30);
+
+            // Privacy: show_titles=false stays masked on exit.
+            cfg.show_titles = false;
+            snapshot = snap(base + 10*60 + 31, {{}});
+            rec('masked_exit', base + 10*60 + 31);
+            cfg.show_titles = true;
+
+            // Work ends OUTSIDE Ambient (10:35) -> immediately Ambient and continuous.
+            const idleSnap = t => ({{...snapshot, at: t, until: t + 5, state: 'idle', mode: 'C', gateway: 0,
+              rows: [['idle', null], ['idle', null], ['idle', null], ['idle', null], ['idle', null]],
+              titles: [null, null, null, null, null], cron: [0,0,0,0,0], other_cron: 0}});
+            snapshot = idleSnap(base + 10*60 + 35);
+            rec('end_outside', base + 10*60 + 35);
+
+            // Work starts OUTSIDE Ambient (10:40) -> immediately Mission.
+            const busySnap = t => ({{...snapshot, at: t, until: t + 5, state: 'busy', mode: 'A', gateway: 1,
+              rows: [['turn', 5], null, null, null, null],
+              titles: ['{status.encode_title("Fresh work")}', null, null, null, null], cron: [0,0,0,0,0], other_cron: 0}});
+            snapshot = busySnap(base + 10*60 + 40);
+            rec('start_outside', base + 10*60 + 40);
+
+            // Work starts INSIDE Ambient (19:45 idle -> busy) -> stays Ambient until 20:30, then Mission.
+            snapshot = idleSnap(base + 19*60 + 40);
+            rec('idle_in_window', base + 19*60 + 40);
+            snapshot = busySnap(base + 19*60 + 45);
+            rec('start_inside', base + 19*60 + 45);
+            snapshot = busySnap(base + 20*60 + 30);
+            rec('start_inside_exit', base + 20*60 + 30);
+
+            // Work ends INSIDE Ambient (29:45 busy -> idle) -> stays Ambient and stays Ambient past 30:30.
+            snapshot = busySnap(base + 29*60 + 30);
+            rec('busy_in_window', base + 29*60 + 30);
+            snapshot = idleSnap(base + 29*60 + 45);
+            rec('end_inside', base + 29*60 + 45);
+            snapshot = idleSnap(base + 30*60 + 30);
+            rec('end_inside_past', base + 30*60 + 30);
+
+            // Safeguards inside Ambient window (39:45): unknown and expired snapshot force Mission + 確認不可.
+            snapshot = {{...busySnap(base + 39*60 + 45), state: 'unknown'}};
+            rec('unknown_in_window', base + 39*60 + 45);
+            snapshot = busySnap(base + 39*60 + 45);
+            rec('expired_in_window', base + 39*60 + 50);
+
+            document.body.dataset.out = JSON.stringify(out);
+          }});
+        '''.replace('None', 'null')
+        dom = self.render(None, check, view=initial, setup='Math.random=()=>0;')
+        raw = dom.partition('data-out="')[2].partition('"')[0].replace('&quot;', '"')
+        out = json.loads(raw)
+        self.assertEqual(out['enter'][:3], ['C', 'ゲートウェイ稼働　1', True])
+        self.assertEqual(out['mid_refresh'][:3], ['C', 'ゲートウェイ稼働　1', True])
+        self.assertEqual(out['before_exit'][:3], ['C', 'ゲートウェイ稼働　1', True])
+        self.assertEqual(out['after_exit'], ['A', 'ゲートウェイ稼働　1', False, '1', '', 'Updated work'])
+        self.assertEqual(out['masked_exit'], ['A', 'ゲートウェイ稼働　1', False, '1', '', ''])
+        self.assertEqual(out['end_outside'][:3], ['C', '待機中', True])
+        self.assertEqual(out['start_outside'][:5], ['A', 'ゲートウェイ稼働　1', False, '1', 'Fresh work'])
+        self.assertEqual(out['idle_in_window'][:3], ['C', '待機中', True])
+        self.assertEqual(out['start_inside'][:3], ['C', 'ゲートウェイ稼働　1', True])
+        self.assertEqual(out['start_inside_exit'][:5], ['A', 'ゲートウェイ稼働　1', False, '1', 'Fresh work'])
+        self.assertEqual(out['busy_in_window'][:3], ['C', 'ゲートウェイ稼働　1', True])
+        self.assertEqual(out['end_inside'][:3], ['C', '待機中', True])
+        self.assertEqual(out['end_inside_past'][:3], ['C', '待機中', True])
+        self.assertEqual(out['unknown_in_window'][:3], ['A', '確認不可', False])
+        self.assertEqual(out['expired_in_window'][:3], ['A', '確認不可', False])
+
+    def test_periodic_ambient_from_collector_multi_row_with_gateway(self):
+        from tests import test_status
+
+        source = test_status.CollectorTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        self.cfg.update(
+            timezone='Asia/Tokyo',
+            agents={'default': '花山春乃', 'art': '森野秋人', 'oak': '海原秋音'},
+            other_profiles=['extra'],
+            show_titles=True,
+            cron_names={'default': {'private-id': 'Report'}, 'extra': {'private-id': 'Nightly'}},
+        )
+        source.cfg = self.cfg
+        source.gateway['served_profiles'] = ['default', 'art', 'oak', 'extra']
+        for profile in ('art', 'oak', 'extra'):
+            home = source.root/'profiles'/profile
+            home.mkdir(parents=True)
+            source.sql(home/'state.db', '''
+                CREATE TABLE session_turn_leases(conversation_id, acquired_at, expires_at);
+                CREATE TABLE sessions(id,profile_name,source,chat_type,chat_id,thread_id,session_key,title,
+                    hidden,archived,ended_at,auto_archived,expiry_finalized,parent_session_id);
+            ''')
+        source.sql(source.state, '''
+            UPDATE sessions SET source='slack',chat_type='channel',chat_id='C1',thread_id=NULL,
+                session_key='agent:main:slack:channel:C1',title='Initial turn' WHERE id='item';
+        ''')
+        art_state = source.root/'profiles'/'art'/'state.db'
+        source.sql(art_state, '''
+            INSERT INTO sessions VALUES('art-item','art','slack','channel','C2',NULL,
+                'agent:main:slack:channel:C2','Latest art work',0,0,NULL,0,0,NULL);
+        ''')
+        source.sql(source.board, 'ALTER TABLE tasks ADD COLUMN title TEXT')
+        source.reader = status.Collector(source.root, self.cfg)
+        scoped_counts = {'default': (1, []), 'art': (0, []), 'oak': (0, []), 'extra': (0, [])}
+
+        def active_work_mock(root, identity, profile, deadline):
+            if profile is None:
+                return sum(c for c, _ in scoped_counts.values()), []
+            return scoped_counts[profile]
+
+        source.work.side_effect = active_work_mock
+
+        def set_turn(db_path, conv_id, offset):
+            now = source.start + offset
+            source.sql(db_path, f'''
+                DELETE FROM session_turn_leases;
+                INSERT INTO session_turn_leases VALUES('{conv_id}',{now - 20},{now + 200});
+            ''')
+
+        # Chronological Collector samples (source.start == 2027-01-15T17:00:00+09:00).
+        set_turn(source.state, 'item', 9*60 + 29)
+        b0929 = source.sample(9*60 + 29)
+        set_turn(source.state, 'item', 9*60 + 30)
+        b0930 = source.sample(9*60 + 30)
+        set_turn(source.state, 'item', 10*60)
+        b1000 = source.sample(10*60)
+        for view in (b0929, b0930, b1000):
+            self.assertEqual((view['state'], view['mode'], view['gateway']), ('busy', 'A', 1))
+            self.assertEqual(view['rows'], [['turn', 20], None, None])
+
+        # Refresh during Ambient: default finishes, art starts task + gateway turn, revealed at 10:30 exit.
+        source.sql(source.state, 'DELETE FROM session_turn_leases')
+        scoped_counts.update(default=(0, []), art=(1, []))
+        set_turn(art_state, 'art-item', 10*60 + 5)
+        source.sql(source.board, f'''
+            INSERT INTO tasks VALUES('t-art','art','running',1,{source.start + 10*60 + 600},NULL,NULL,'Art task');
+            INSERT INTO task_runs VALUES(1,'t-art','art','running',{source.start + 10*60 - 10},NULL);
+        ''')
+        mid_refresh = source.sample(10*60 + 5)
+        b1029 = source.sample(10*60 + 29)
+        b1030 = source.sample(10*60 + 30)
+        self.assertEqual((mid_refresh['state'], mid_refresh['gateway'], mid_refresh['rows']),
+                         ('busy', 1, [None, ['task', 15], None]))
+        self.assertEqual((b1030['state'], b1030['gateway'], b1030['rows']),
+                         ('busy', 1, [None, ['task', 40], None]))
+
+        # Ordinary Gateway-only (no DB turn/task/cron) and other_profiles Gateway (all roster rows null).
+        source.sql(art_state, 'DELETE FROM session_turn_leases')
+        source.sql(source.board, 'DELETE FROM tasks; DELETE FROM task_runs;')
+        scoped_counts.update(default=(1, []), art=(0, []), oak=(0, []), extra=(0, []))
+        gw_only_0929 = source.sample(19*60 + 29)
+        gw_only_0930 = source.sample(19*60 + 30)
+        self.assertEqual((gw_only_0930['state'], gw_only_0930['gateway'], gw_only_0930['rows']),
+                         ('busy', 1, [['gateway', None], None, None]))
+
+        scoped_counts.update(default=(0, []), extra=(1, []))
+        other_gw_0929 = source.sample(29*60 + 29)
+        other_gw_0930 = source.sample(29*60 + 30)
+        self.assertEqual((other_gw_0930['state'], other_gw_0930['gateway'], other_gw_0930['rows']),
+                         ('busy', 1, [None, None, None]))
+
+        # Non-gateway work (gateway == 0): roster cron, other_profiles cron, and Kanban task.
+        scoped_counts.update(default=(0, []), art=(0, []), oak=(0, []), extra=(0, []))
+        default_cron = source.cron()
+        roster_cron_0929 = source.sample(39*60 + 29)
+        roster_cron_0930 = source.sample(39*60 + 30)
+        self.assertEqual((roster_cron_0930['state'], roster_cron_0930['gateway'], roster_cron_0930['cron']),
+                         ('busy', 0, [1, 0, 0]))
+        self.assertEqual(roster_cron_0930['rows'][1:], [['idle', None], ['idle', None]])
+
+        source.sql(default_cron, "UPDATE executions SET status='completed'")
+        extra_cron = source.cron(source.root/'profiles'/'extra')
+        other_cron_0930 = source.sample(49*60 + 30)
+        self.assertEqual((other_cron_0930['state'], other_cron_0930['gateway'], other_cron_0930['other_cron']),
+                         ('busy', 0, 1))
+        self.assertEqual(other_cron_0930['rows'], [['idle', None], ['idle', None], ['idle', None]])
+
+        source.sql(extra_cron, "UPDATE executions SET status='completed'")
+        source.sql(source.board, f'''
+            INSERT INTO tasks VALUES('t-oak','oak','running',2,{source.start + 49*60 + 600},NULL,NULL,'Oak task');
+            INSERT INTO task_runs VALUES(2,'t-oak','oak','running',{source.start + 49*60 + 10},NULL);
+        ''')
+        task_only_0930 = source.sample(49*60 + 40)
+        self.assertEqual((task_only_0930['state'], task_only_0930['gateway']), ('busy', 0))
+        self.assertEqual(task_only_0930['rows'], [['idle', None], ['idle', None], ['task', 30]])
+
+        # Hourly wrap (17:59:29 -> 18:00:30) with positive gateway and null unassigned rows.
+        source.sql(source.board, 'DELETE FROM tasks; DELETE FROM task_runs;')
+        scoped_counts.update(default=(1, []))
+        hourly = {}
+        for key, offset in [('h5929', 59*60 + 29), ('h5930', 59*60 + 30), ('h0000', 60*60),
+                            ('h0029', 60*60 + 29), ('h0030', 60*60 + 30)]:
+            set_turn(source.state, 'item', offset)
+            view = source.sample(offset)
+            self.assertEqual((view['state'], view['gateway'], view['rows']), ('busy', 1, [['turn', 20], None, None]))
+            hourly[key] = view
+
+        # Real Collector negative controls inside Ambient window.
+        source.work.side_effect = OSError
+        unknown_gw_0930 = source.sample(69*60 + 30)
+        self.assertEqual((unknown_gw_0930['state'], unknown_gw_0930['gateway']), ('unknown', None))
+
+        source.work.side_effect = active_work_mock
+        source.board.write_bytes(b'corrupt')
+        unknown_board_0930 = source.sample(79*60 + 30)
+        self.assertEqual((unknown_board_0930['state'], unknown_board_0930['gateway'], unknown_board_0930['today']),
+                         ('unknown', 1, None))
+
+        # Fresh page reload at 17:09:30 with real Collector output containing null unassigned rows.
+        reload_dom = self.render(None, view=b0930, setup='Math.random=()=>0;')
+        self.assertIn('data-mode="C"', reload_dom)
+        self.assertIn('id="signal">ゲートウェイ稼働　1<', reload_dom)
+
+        # Render full sequence + negative safeguards in Chrome.
+        stages = dict(
+            b0929=b0929, b0930=b0930, b1000=b1000, mid_refresh=mid_refresh, b1029=b1029, b1030=b1030,
+            gw_only_0929=gw_only_0929, gw_only_0930=gw_only_0930,
+            other_gw_0929=other_gw_0929, other_gw_0930=other_gw_0930,
+            roster_cron_0929=roster_cron_0929, roster_cron_0930=roster_cron_0930,
+            other_cron_0930=other_cron_0930, task_only_0930=task_only_0930,
+            unknown_gw_0930=unknown_gw_0930, unknown_board_0930=unknown_board_0930,
+            **hourly,
+        )
+        check = f'''
+          const stages = {json.dumps(stages)};
+          pending.addEventListener('load', () => {{
+            const out = {{}};
+            const rec = (k, view, now = view.at) => {{
+              snapshot = view;
+              receiveWeather([now - 60, 18.5, 64, 101, 21, 11, 20, false], now);
+              render(now);
+              out[k] = [document.body.dataset.mode, $('signal').textContent,
+                        Boolean($('landscape').dataset.sky), $('active').textContent,
+                        rows[0].classList.contains('quiet'), rows[1].innerText.replaceAll(/\\s+/g, ' ')];
+            }};
+            for (const [k, view] of Object.entries(stages)) rec(k, view);
+            // Explicit negative safeguards inside Ambient window: expired, null gateway/today/waiting, null row with gateway 0.
+            rec('expired_in_window', stages.b0930, stages.b0930.until);
+            rec('null_gateway', {{...stages.b0930, gateway: null}});
+            rec('null_today', {{...stages.b0930, today: null}});
+            rec('null_waiting', {{...stages.b0930, waiting: null}});
+            rec('zero_gateway_null_row', {{...stages.task_only_0930, rows: [null, ['idle', null], ['task', 30]]}});
+            document.body.dataset.out = JSON.stringify(out);
+          }});
+        '''
+        dom = self.render(None, check, view=b0929, setup='Math.random=()=>0;')
+        out = json.loads(dom.partition('data-out="')[2].partition('"')[0].replace('&quot;', '"'))
+        for key, exp_mode, exp_sig, exp_sky in [
+            ('b0929', 'A', 'ゲートウェイ稼働　1', False),
+            ('b0930', 'C', 'ゲートウェイ稼働　1', True),
+            ('b1000', 'C', 'ゲートウェイ稼働　1', True),
+            ('mid_refresh', 'C', 'ゲートウェイ稼働　1', True),
+            ('b1029', 'C', 'ゲートウェイ稼働　1', True),
+            ('b1030', 'A', 'ゲートウェイ稼働　1', False),
+            ('gw_only_0929', 'A', 'ゲートウェイ稼働　1', False),
+            ('gw_only_0930', 'C', 'ゲートウェイ稼働　1', True),
+            ('other_gw_0929', 'A', 'ゲートウェイ稼働　1', False),
+            ('other_gw_0930', 'C', 'ゲートウェイ稼働　1', True),
+            ('roster_cron_0929', 'A', '作業中', False),
+            ('roster_cron_0930', 'C', '作業中', True),
+            ('other_cron_0930', 'C', '作業中', True),
+            ('task_only_0930', 'C', '作業中', True),
+            ('h5929', 'A', 'ゲートウェイ稼働　1', False),
+            ('h5930', 'C', 'ゲートウェイ稼働　1', True),
+            ('h0000', 'C', 'ゲートウェイ稼働　1', True),
+            ('h0029', 'C', 'ゲートウェイ稼働　1', True),
+            ('h0030', 'A', 'ゲートウェイ稼働　1', False),
+            ('unknown_gw_0930', 'A', '確認不可', False),
+            ('unknown_board_0930', 'A', '確認不可', False),
+            ('expired_in_window', 'A', '確認不可', False),
+            ('null_gateway', 'A', '作業中', False),
+            ('null_today', 'A', 'ゲートウェイ稼働　1', False),
+            ('null_waiting', 'A', 'ゲートウェイ稼働　1', False),
+            ('zero_gateway_null_row', 'A', '作業中', False),
+        ]:
+            with self.subTest(stage=key):
+                self.assertEqual(out[key][:3], [exp_mode, exp_sig, exp_sky], (key, out[key]))
+        # Latest work refreshed during Ambient is displayed immediately on 10:30 exit.
+        self.assertEqual(out['b1030'][3], '1')
+        self.assertTrue(out['b1030'][4])
+        self.assertIn('Art task', out['b1030'][5])
+        self.assertIn('×2', out['b1030'][5])
 
 
 if __name__ == '__main__':

@@ -378,14 +378,19 @@ function render(now = Date.now() / 1000) {
   const s = valid(snapshot) && snapshot.at <= now && now < snapshot.until ? snapshot : null;
   const idle = s?.mode === 'C' && s.state === 'idle' && s.gateway === 0
     && s.rows.every(r => r?.[0] === 'idle') && s.today !== null && s.waiting !== null;
-  const hour = Number(clock(now).slice(0, 2));
-  document.body.dataset.mode = idle ? 'C' : 'A';
+  const working = s?.mode === 'A' && s.state === 'busy' && s.gateway !== null
+    && (s.gateway > 0 || s.rows.every(Boolean)) && s.today !== null && s.waiting !== null;
+  const nowText = formatter.format(now * 1000);
+  const [hour, minute, second] = nowText.split(':').map(Number);
+  const ambientWindow = (minute % 10 === 9 && second >= 30) || (minute % 10 === 0 && second < 30);
+  const ambient = idle || (working && ambientWindow);
+  document.body.dataset.mode = ambient ? 'C' : 'A';
   document.body.dataset.scene = hour < 5 || hour >= 19 ? 'night' : hour < 8 ? 'dawn' : hour < 16 ? 'day' : 'dusk';
-  text('now', formatter.format(now * 1000));
+  text('now', nowText);
   const parts = Object.fromEntries(date.formatToParts(now * 1000).map(p => [p.type, p.value]));
   text('date', `${parts.month} 月 ${parts.day} 日　${parts.weekday}`);
-  text('clock', clock(now));
-  showWeather(now, idle);
+  text('clock', nowText.slice(0, 5));
+  showWeather(now, ambient);
 
   text('active', s?.rows.filter(r => r && r[0] !== 'idle').length || (s?.rows.every(Boolean) ? '0' : '—'));
   const other = s?.other_cron ? ` · 表示外のCRON ×${s.other_cron}` : '';
@@ -474,7 +479,7 @@ function render(now = Date.now() / 1000) {
   }
   if(!list.childElementCount) list.textContent='—';
 
-  text('brand', idle ? `CPU ${value(1)}　MEM ${value(2)}　受信 ${rx}　送信 ${tx}` : cfg.brand);
+  text('brand', ambient ? `CPU ${value(1)}　MEM ${value(2)}　受信 ${rx}　送信 ${tx}` : cfg.brand);
   const today = s && day(now) === day(s.at) ? s.today ?? '—' : '—';
   text('counts', `本日完了　${today} 件　　 待ち　${s?.waiting ?? '—'} 件`);
   text('signal', idle ? '待機中' : !s || s.state === 'unknown' ? '確認不可' :

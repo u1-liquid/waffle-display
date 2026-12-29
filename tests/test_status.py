@@ -214,11 +214,10 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(view['cron'], [1])
         self.assertNotIn('private-id', json.dumps(view))
         self.sql(path, "UPDATE executions SET status='completed'")
-        for i in range(64, 124, 2):
+        for i in range(64, 126, 2):
             view = self.sample(i)
             self.assertEqual(view['cron'], [0])
-            self.assertEqual(view['mode'], 'A')
-        self.assertEqual(self.sample(124)['mode'], 'C')
+            self.assertEqual(view['mode'], 'C')
 
     def test_cron_privacy_and_concurrency(self):
         path = self.cron()
@@ -333,9 +332,8 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(self.sample(7210)['state'], 'unknown')
 
     def test_confirmed_idle_and_busy(self):
-        for i in range(0, 60, 2):
-            self.assertEqual(self.sample(i)['mode'], 'A')
-        self.assertEqual(self.sample(60)['mode'], 'C')
+        for i in range(0, 62, 2):
+            self.assertEqual(self.sample(i)['mode'], 'C')
         self.work.return_value = (1, [])
         self.assertEqual(self.sample(62)['rows'], [['gateway', None]])
         self.assertEqual(self.sample(64)['mode'], 'A')
@@ -343,16 +341,17 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(self.sample(66)['state'], 'unknown')
 
     def test_frozen_gap_and_incomplete(self):
-        for i in range(0, 62, 2):
-            self.assertEqual(self.sample(i, self.start)['mode'], 'A')
-        self.assertEqual(self.sample(70)['mode'], 'A')
+        self.assertEqual(self.sample(0, self.start)['mode'], 'C')
+        self.assertEqual(self.sample(90, self.start)['state'], 'unknown')
+        self.assertEqual(self.sample(90, self.start)['mode'], 'A')
+        self.assertEqual(self.sample(100)['mode'], 'C')
         self.gateway['served_profiles'].append('extra')
-        self.assertEqual(self.sample(72)['state'], 'unknown')
+        self.assertEqual(self.sample(102)['state'], 'unknown')
         self.gateway['served_profiles'].pop()
         folder = self.root/'kanban'/'boards'/'extra'
         folder.mkdir(parents=True)
         (folder/'kanban.db').touch()
-        self.assertEqual(self.sample(74)['state'], 'unknown')
+        self.assertEqual(self.sample(104)['state'], 'unknown')
 
     def test_turn_privacy(self):
         self.sql(self.state, """
@@ -626,22 +625,15 @@ class CollectorTest(unittest.TestCase):
                 self.assertEqual(view['state'], 'busy')
                 self.assertEqual(view['mode'], 'A')
                 self.assertEqual(view['rows'], [['task', offset]])
-        for offset in range(900, 960, 2):
-            with self.subTest(grace_offset=offset):
+        for offset in range(900, 962, 2):
+            with self.subTest(idle_offset=offset):
                 view = self.sample(offset)
                 self.assertEqual(view['state'], 'idle')
-                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['mode'], 'C')
                 self.assertEqual(view['rows'], [['idle', None]])
                 self.assertEqual(view['work'], [[0, []]])
                 self.assertEqual(view['today'], 0)
                 self.assertIsNone(view['notice'])
-        ambient = self.sample(960)
-        self.assertEqual(ambient['state'], 'idle')
-        self.assertEqual(ambient['mode'], 'C')
-        self.assertEqual(ambient['rows'], [['idle', None]])
-        self.assertEqual(ambient['work'], [[0, []]])
-        self.assertEqual(ambient['today'], 0)
-        self.assertIsNone(ambient['notice'])
         for case, kwargs in [
             ('ttl_above_limit', dict(task_expires=self.start + 454 + 902, run_expires=self.start + 454 + 902)),
             ('future_start', dict(started_at=self.start + 455)),
@@ -763,10 +755,10 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(active['rows'], [['task', 454]])
         self.assertNotRegex(json.dumps(active), 'private-manual-task|manual:default')
         token = active['work_keys'][0][0]
-        # Exact expiry excludes the claim without false completion and enters idle grace.
+        # Exact expiry excludes the claim without false completion and enters Ambient immediately.
         expired = self.sample(900)
         self.assertEqual(expired['state'], 'idle')
-        self.assertEqual(expired['mode'], 'A')
+        self.assertEqual(expired['mode'], 'C')
         self.assertEqual(expired['rows'], [['idle', None]])
         self.assertEqual(expired['work'], [[0, []]])
         self.assertEqual(expired['today'], 0)
@@ -865,21 +857,16 @@ class CollectorTest(unittest.TestCase):
         personal = self.root/'kanban'/'boards'/'personal'/'kanban.db'
         self.manual_board(path=personal, task_id='private-expired-personal', started_at=self.start - 900,
                           created_at=self.start - 900, task_expires=self.start, title='ちょうど期限切れ')
-        for offset in range(0, 60, 2):
+        for offset in range(0, 62, 2):
             with self.subTest(offset=offset):
                 view = self.sample(offset)
                 self.assertEqual(view['state'], 'idle')
-                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['mode'], 'C')
                 self.assertEqual(view['rows'], [['idle', None]])
                 self.assertEqual(view['work'], [[0, []]])
                 self.assertEqual(view['today'], 0)
                 self.assertIsNone(view['notice'])
                 self.assertNotRegex(json.dumps(view), 'private-|manual:')
-        ambient = self.sample(60)
-        self.assertEqual(ambient['state'], 'idle')
-        self.assertEqual(ambient['mode'], 'C')
-        self.assertEqual(ambient['rows'], [['idle', None]])
-        self.assertEqual(ambient['today'], 0)
         # Missing/corrupt secondary board alongside expired root claim still reports unknown.
         personal.write_bytes(b'corrupt')
         broken = self.sample(62)
@@ -903,7 +890,7 @@ class CollectorTest(unittest.TestCase):
                                   drop_task_cols=drop_task, drop_run_cols=drop_run)
                 legacy = self.sample(0)
                 self.assertEqual(legacy['state'], 'idle')
-                self.assertEqual(legacy['mode'], 'A')
+                self.assertEqual(legacy['mode'], 'C')
                 self.assertEqual(legacy['rows'], [['idle', None]])
                 self.assertEqual(legacy['today'], 0)
 
@@ -915,13 +902,11 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(active['mode'], 'A')
         self.assertEqual(active['work'], [[1, [['task', 898, status.encode_title('手動確認')]]]])
         token1 = active['work_keys'][0][0]
-        # Transition through exact equality into idle grace, then Ambient after 60s.
-        for offset in range(900, 960, 2):
+        # Transition through exact equality immediately and continuously into Ambient.
+        for offset in range(900, 962, 2):
             view = self.sample(offset)
-            self.assertEqual((view['state'], view['mode'], view['today']), ('idle', 'A', 0))
+            self.assertEqual((view['state'], view['mode'], view['today']), ('idle', 'C', 0))
             self.assertNotIn(token1, json.dumps(view))
-        ambient = self.sample(960)
-        self.assertEqual((ambient['state'], ambient['mode'], ambient['today']), ('idle', 'C', 0))
         # In-place lease renewal recovers to busy with a fresh private work token.
         self.sql(self.board, f'''
             UPDATE tasks SET claim_expires={self.start+1860} WHERE id='private-manual-task';
@@ -936,7 +921,7 @@ class CollectorTest(unittest.TestCase):
         self.assertNotRegex(json.dumps(renewed), 'private-manual-task|manual:default')
         # Expire again at exact equality, then recover via a new run.
         expired_again = self.sample(1860)
-        self.assertEqual((expired_again['state'], expired_again['mode'], expired_again['today']), ('idle', 'A', 0))
+        self.assertEqual((expired_again['state'], expired_again['mode'], expired_again['today']), ('idle', 'C', 0))
         self.sql(self.board, f'''
             UPDATE task_runs SET status='failed',ended_at={self.start+1861} WHERE id=1;
             INSERT INTO task_runs(id,task_id,profile,status,started_at,ended_at,claim_lock,claim_expires,worker_pid)
@@ -1035,3 +1020,208 @@ class CollectorTest(unittest.TestCase):
         stale_ordinary = self.sample(454)
         self.assertEqual(stale_ordinary['state'], 'unknown')
         self.assertEqual(stale_ordinary['mode'], 'A')
+
+    def test_expired_manual_claim_corroborated_late_heartbeat_excluded(self):
+        exp = self.start - 59100
+        st = self.start - 60000
+        beat = exp + 57753  # 57753s after expiry, strictly in the past (self.start - 1347).
+        # Expired-only: corroborated manual claim is excluded and confirmed idle is immediately Ambient.
+        self.cfg['show_titles'] = True
+        self.reader = status.Collector(self.root, self.cfg)
+        self.manual_board(started_at=st, task_expires=exp, run_expires=exp, beat=beat, title='期限切れ心拍あり')
+        self.sql(self.board, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat})")
+        view = self.sample(0)
+        self.assertEqual(view['state'], 'idle')
+        self.assertEqual(view['mode'], 'C')
+        self.assertEqual(view['rows'], [['idle', None]])
+        self.assertEqual(view['work'], [[0, []]])
+        self.assertEqual(view['today'], 0)
+        self.assertEqual(view['waiting'], 0)
+        self.assertIsNone(view['notice'])
+        self.assertEqual(view['events'], [])
+        dumped = json.dumps(view)
+        self.assertNotRegex(dumped, 'private-manual-task|manual:|期限切れ心拍あり')
+        self.assertNotIn(status.encode_title('期限切れ心拍あり'), dumped)
+
+        # Earlier valid heartbeat for the same run alongside the latest matching heartbeat also passes.
+        self.sql(self.board, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat - 60})")
+        view_multi = self.sample(2)
+        self.assertEqual((view_multi['state'], view_multi['mode'], view_multi['work']), ('idle', 'C', [[0, []]]))
+
+        # Exact boundaries: beat == exp + 1 and beat == now (expiry < beat <= now).
+        for label, boundary_beat in [('just_after_expiry', exp + 1), ('equal_to_now', self.start)]:
+            with self.subTest(boundary=label):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(started_at=st, task_expires=exp, run_expires=exp, beat=boundary_beat)
+                self.sql(self.board, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{boundary_beat})")
+                boundary = self.sample(0)
+                self.assertEqual((boundary['state'], boundary['mode'], boundary['work']), ('idle', 'C', [[0, []]]))
+
+    def test_expired_manual_claim_corroborated_late_heartbeat_mixed_healthy(self):
+        exp = self.start - 59100
+        st = self.start - 60000
+        beat = exp + 57753  # 57753s after expiry, strictly in the past (self.start - 1347).
+        # Mixed healthy work (same-board and cross-board): healthy task/turn/cron preserved, expired claim excluded.
+        self.cfg.update(agents={'default': 'Leaf', 'art': 'Sun'}, boards=['personal'], show_titles=True,
+                        cron_names={'default': {'private-id': 'Report'}})
+        self.gateway['served_profiles'] = ['default', 'art']
+        art_home = self.root/'profiles'/'art'
+        art_home.mkdir(parents=True)
+        self.sql(art_home/'state.db', 'CREATE TABLE session_turn_leases(acquired_at, expires_at)')
+        self.reader = status.Collector(self.root, self.cfg)
+        self.manual_board(task_id='private-expired-same', assignee='art', profile='art',
+                          started_at=st, task_expires=exp, run_expires=exp, beat=beat,
+                          task_lock='manual:art', run_lock='manual:art', title='同一ボード期限切れ心拍')
+        self.sql(self.board, f'''
+            INSERT INTO task_events VALUES('private-expired-same',1,'heartbeat',{beat});
+            INSERT INTO tasks VALUES('private-healthy','default','running',2,{self.start+900},NULL,NULL,
+                {self.start-3600},'設計レビュー','manual:default',NULL,0,NULL,NULL);
+            INSERT INTO task_runs VALUES(2,'private-healthy','default','running',{self.start},NULL,
+                'manual:default',{self.start+900},NULL);
+            INSERT INTO tasks(id,status) VALUES('private-ready-root','ready');
+            INSERT INTO tasks(id,status,completed_at) VALUES('private-done-root','done',{self.start+10});
+        ''')
+        personal = self.root/'kanban'/'boards'/'personal'/'kanban.db'
+        self.manual_board(path=personal, task_id='private-expired-cross', assignee='art', profile='art',
+                          started_at=st, task_expires=exp, run_expires=exp, beat=beat,
+                          task_lock='manual:art', run_lock='manual:art', title='別ボード期限切れ心拍')
+        self.sql(personal, f'''
+            INSERT INTO task_events VALUES('private-expired-cross',1,'heartbeat',{beat});
+            INSERT INTO tasks(id,status) VALUES('private-ready-personal','ready');
+            INSERT INTO tasks(id,status,completed_at) VALUES('private-done-personal','done',{self.start+20});
+        ''')
+        self.sql(self.state, f"INSERT INTO session_turn_leases VALUES('item',{self.start+440},{self.start+700})")
+        self.cron()
+        mixed = self.sample(454)
+        self.assertEqual(mixed['state'], 'busy')
+        self.assertEqual(mixed['mode'], 'A')
+        self.assertEqual(mixed['rows'], [['task', 454], ['idle', None]])
+        self.assertEqual(mixed['cron'], [1, 0])
+        self.assertEqual(mixed['work'], [
+            [3, [['task', 454, status.encode_title('設計レビュー')],
+                 ['turn', 14, None],
+                 ['cron', 454, status.encode_title('Report')]]],
+            [0, []],
+        ])
+        self.assertEqual(mixed['today'], 2)
+        self.assertEqual(mixed['waiting'], 2)
+        mixed_dump = json.dumps(mixed)
+        self.assertNotRegex(mixed_dump, 'private-|manual:|同一ボード期限切れ心拍|別ボード期限切れ心拍')
+        self.assertNotIn(status.encode_title('同一ボード期限切れ心拍'), mixed_dump)
+        self.assertNotIn(status.encode_title('別ボード期限切れ心拍'), mixed_dump)
+
+    def test_expired_manual_claim_late_heartbeat_negative_controls(self):
+        exp = self.start - 59100
+        st = self.start - 60000
+        beat = exp + 57753
+        exact_event = f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat})"
+        cases = [
+            ('uncorroborated_no_event', {}, ''),
+            ('ordinary_worker_with_matching_event',
+             dict(task_lock='worker:abc', run_lock='worker:abc', task_pid=4242, run_pid=4242), exact_event),
+            ('wrong_task_id_event', {}, f"INSERT INTO task_events VALUES('other-task',1,'heartbeat',{beat})"),
+            ('wrong_run_id_event', {}, f"INSERT INTO task_events VALUES('private-manual-task',2,'heartbeat',{beat})"),
+            ('null_run_id_event', {}, f"INSERT INTO task_events VALUES('private-manual-task',NULL,'heartbeat',{beat})"),
+            ('text_run_id_event', {}, f"INSERT INTO task_events VALUES('private-manual-task',CAST('1' AS BLOB),'heartbeat',{beat})"),
+            ('wrong_kind_claimed', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'claimed',{beat})"),
+            ('wrong_kind_uppercase', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'HEARTBEAT',{beat})"),
+            ('wrong_kind_padded', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat ',{beat})"),
+            ('wrong_timestamp_before', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat - 1})"),
+            ('wrong_timestamp_after', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat + 1})"),
+            ('wrong_timestamp_expiry', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{exp})"),
+            ('real_timestamp_event', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat + 0.5})"),
+            ('text_timestamp_event', {}, f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',CAST('{beat}' AS BLOB))"),
+            ('extra_later_heartbeat_event', {},
+             f"{exact_event}; INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat + 1})"),
+            ('extra_malformed_heartbeat_event', {},
+             f"{exact_event}; INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat','bad')"),
+            ('extra_prestart_heartbeat_event', {},
+             f"{exact_event}; INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{st - 1})"),
+            ('float_beat_column', dict(beat=beat + 0.5), f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{beat + 0.5})"),
+            ('future_beat_with_matching_event', dict(beat=self.start + 1),
+             f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',{self.start + 1})"),
+            ('created_after_start_with_matching_event', dict(created_at=st + 1), exact_event),
+            ('manual_with_worker_pid_and_matching_event', dict(task_pid=42, run_pid=42), exact_event),
+            ('manual_with_goal_mode_and_matching_event', dict(goal_mode=1), exact_event),
+            ('manual_with_workflow_and_matching_event', dict(workflow='wf-1'), exact_event),
+            ('manual_with_scheduled_and_matching_event', dict(scheduled=self.start + 600), exact_event),
+            ('mismatched_run_lock_with_matching_event', dict(run_lock='manual:other'), exact_event),
+            ('mismatched_run_expiry_with_matching_event', dict(run_expires=exp - 1), exact_event),
+            ('missing_manual_col_with_matching_event', dict(drop_task_cols=('goal_mode',)), exact_event),
+            ('orphan_running_run_with_corroborated_claim', {},
+             f"""{exact_event}; INSERT INTO task_runs(id,task_id,profile,status,started_at,ended_at,
+                 claim_lock,claim_expires,worker_pid) VALUES(2,'other-task','default','running',{st},NULL,
+                 'manual:default',{exp},NULL)"""),
+        ]
+        for case, kwargs, event_sql in cases:
+            with self.subTest(case=case):
+                self.reader = status.Collector(self.root, self.cfg)
+                params = dict(started_at=st, task_expires=exp, run_expires=exp, beat=beat)
+                params.update(kwargs)
+                self.manual_board(**params)
+                if event_sql:
+                    self.sql(self.board, event_sql)
+                view = self.sample(0)
+                self.assertEqual(view['state'], 'unknown')
+                self.assertEqual(view['mode'], 'A')
+                self.assertEqual(view['rows'], [None])
+                self.assertEqual(view['work'], [[0, []]])
+                self.assertNotRegex(json.dumps(view), 'private-manual-task|manual:')
+        # Untyped task_events table storing whole-number REAL/TEXT values must also be rejected strictly.
+        for label, insert_sql in [
+            ('untyped_real_created_at', f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat',CAST({beat} AS REAL))"),
+            ('untyped_text_created_at', f"INSERT INTO task_events VALUES('private-manual-task',1,'heartbeat','{beat}')"),
+            ('untyped_text_run_id', f"INSERT INTO task_events VALUES('private-manual-task','1','heartbeat',{beat})"),
+            ('untyped_real_run_id', f"INSERT INTO task_events VALUES('private-manual-task',1.0,'heartbeat',{beat})"),
+        ]:
+            with self.subTest(case=label):
+                self.reader = status.Collector(self.root, self.cfg)
+                self.manual_board(started_at=st, task_expires=exp, run_expires=exp, beat=beat)
+                self.sql(self.board, f'''
+                    DROP TABLE task_events;
+                    CREATE TABLE task_events(task_id, run_id, kind, created_at);
+                    {insert_sql};
+                ''')
+                view = self.sample(0)
+                self.assertEqual((view['state'], view['mode']), ('unknown', 'A'))
+
+    def test_confirmed_idle_is_immediately_and_continuously_ambient(self):
+        # First sample with no work is immediately Ambient without 60s wait.
+        first = self.sample(0)
+        self.assertEqual((first['state'], first['mode']), ('idle', 'C'))
+        self.assertEqual(first['rows'], [['idle', None]])
+        # Subsequent continuous and post-gap samples stay continuously Ambient.
+        for offset in (2, 4, 14):
+            view = self.sample(offset)
+            self.assertEqual((view['state'], view['mode']), ('idle', 'C'))
+        # Active turn wakes Mission immediately; ending returns immediately to Ambient.
+        self.sql(self.state, f"INSERT INTO session_turn_leases VALUES('item',{self.start+15},{self.start+200})")
+        busy_turn = self.sample(16)
+        self.assertEqual((busy_turn['state'], busy_turn['mode']), ('busy', 'A'))
+        self.sql(self.state, 'DELETE FROM session_turn_leases')
+        after_turn = self.sample(18)
+        self.assertEqual((after_turn['state'], after_turn['mode']), ('idle', 'C'))
+        # Active cron wakes Mission immediately; ending returns immediately to Ambient.
+        path = self.cron()
+        busy_cron = self.sample(20)
+        self.assertEqual((busy_cron['state'], busy_cron['mode'], busy_cron['cron']), ('busy', 'A', [1]))
+        self.sql(path, "UPDATE executions SET status='completed'")
+        after_cron = self.sample(22)
+        self.assertEqual((after_cron['state'], after_cron['mode'], after_cron['cron']), ('idle', 'C', [0]))
+        # Completing a task returns immediately to Ambient while preserving today count and completion notice.
+        self.sql(self.board, f'''
+            INSERT INTO tasks VALUES('work','default','running',1,{self.start+600},NULL,NULL);
+            INSERT INTO task_runs VALUES(1,'work','default','running',{self.start+22},NULL);
+        ''')
+        self.assertEqual(self.sample(24)['mode'], 'A')
+        self.sql(self.board, f'''
+            UPDATE tasks SET status='done',completed_at={self.start+25} WHERE id='work';
+            UPDATE task_runs SET status='done',ended_at={self.start+25};
+            INSERT INTO task_events VALUES('work',1,'completed',{self.start+25});
+        ''')
+        completed = self.sample(26)
+        self.assertEqual((completed['state'], completed['mode'], completed['today'], completed['notice']),
+                         ('idle', 'C', 1, self.start + 25))
+        # Stale gateway (>=90s) never enters Ambient.
+        stale_gw = self.sample(120, self.start + 30)
+        self.assertEqual((stale_gw['state'], stale_gw['mode']), ('unknown', 'A'))
